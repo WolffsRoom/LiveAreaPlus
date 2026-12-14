@@ -1,0 +1,13 @@
+version: 2
+firmware: 3.60
+modules:
+  ScePaf:
+    nid: 0xCD679177
+    libraries:
+      ScePafStdc:
+        kernel: false
+        nid: 0xA7D28DAE
+        functions:
+          sce_paf_free: 0x347AFDD9
+          sce_paf_malloc: 0x0886C1E3
+          sce_paf_memalign: 0xAA9952E0

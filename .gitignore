@@ -1,0 +1,7 @@
+/build*/
+/artifacts/
+*.log
+*.suprx
+*.vpk
+*.bak
+__pycache__/
