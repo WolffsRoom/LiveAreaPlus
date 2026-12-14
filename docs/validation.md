@@ -29,3 +29,5 @@ The source compiles and host checks pass; this is not proof of physical stabilit
 Both VitaSDK client builds completed. ZIP integrity, Title IDs WFFS90042 / FILEMGR01 and the identical shared SUPRX were verified. No old independent service is packaged in either pair. The Store external updater executable and assets match 1.3.14 (version SFO changes only). The actual shared loader passed host simulations for Store-first and File Manager-first, stale markers, old and unknown responders, required capabilities, failed-load claim and new boot.
 
 Internal R2-enabled paired module: 329472 bytes, SHA-256 05baa49e4f38b471cbe2c5faaa50f8c771b84d7b2d2b955c6b777120586a83e6. Hardware acceptance remains pending.
+
+The standard build with LP_ENABLE_RE4_TEST=OFF also compiled successfully using the same VitaSDK toolchain. No private fixture authorization was needed for the build.
