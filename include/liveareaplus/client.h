@@ -2,6 +2,7 @@
 #define LP_CLIENT_H
 #include "liveareaplus/service.h"
 #include "liveareaplus/data_job.h"
+#include "liveareaplus/media_job.h"
 #ifdef __cplusplus
 extern "C" {
 #endif

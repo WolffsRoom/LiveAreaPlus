@@ -6,6 +6,7 @@
 #include "native_progress.h"
 #ifdef FM_SHARED_DATA_SERVICE
 #include "data_worker.h"
+#include "media_worker.h"
 #endif
 #include <psp2/io/dirent.h>
 #include <psp2/io/fcntl.h>
@@ -249,6 +250,7 @@ static int run(SceSize, void *) {
     if(running)poll_queue();
 #ifdef FM_SHARED_DATA_SERVICE
     if(running)lp_data_poll(&running);
+    if(running)lp_media_poll(&running);
 #endif
     for (int i = 0; i < 10 && running; i++)
       sceKernelDelayThread(100000);

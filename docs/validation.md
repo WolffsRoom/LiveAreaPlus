@@ -31,3 +31,7 @@ Both VitaSDK client builds completed. ZIP integrity, Title IDs WFFS90042 / FILEM
 Internal R2-enabled paired module: 329472 bytes, SHA-256 05baa49e4f38b471cbe2c5faaa50f8c771b84d7b2d2b955c6b777120586a83e6. Hardware acceptance remains pending.
 
 The standard build with LP_ENABLE_RE4_TEST=OFF also compiled successfully using the same VitaSDK toolchain. No private fixture authorization was needed for the build.
+
+## V2 media integration — 2026-12-14
+
+The default public build and internal R2-enabled V2 module compiled. All four application VPKs (YouTube Full/Lite, Store 1.3.16 beta, File Manager 1.06) were checked for ZIP integrity, Title IDs and identical resident bytes. Resident: 334592 bytes, SHA-256 2db8d0ea30869d96420d1a2ad13360b9fb217e5160e2c1e6fa4c515dfa2d2ed3. YouTube Cobalt hash matches the preceding HTTP2 build. Store external updater executable/assets preserved. The host loader simulation passed all six startup orders, old media-only marker, stale/legacy/future tags, capability mismatch and failed-load claim. Media synthetic response and ABI tests passed. No live media requests or hardware installation performed. Real-console co-existence, MP3/MP4 transfer, finalization, cancellation, memory pressure and prior HTTP 403 remain pending.

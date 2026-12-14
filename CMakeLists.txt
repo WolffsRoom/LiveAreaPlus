@@ -38,7 +38,7 @@ add_subdirectory("${PAF_STUB_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/minimal-stubs-bu
 add_executable(livearea-service
  src/install/main.c src/install/native_ui.cpp src/install/native_queue.cpp src/install/native_extract.cpp src/install/local_queue.cpp src/install/native_progress.cpp
  src/core/local_install.c src/core/background_zip.c src/core/install_queue.c src/core/source_proof.c src/core/metrics.c legacy/sha1.c third_party/miniz/miniz_tinfl.c
- src/download/data_worker.cpp src/download/data_job.c src/download/data_queue_io.c src/download/runtime.c src/download/tls_platform.c src/download/mbed_platform.c src/download/http.c src/download/profile.c tls/mbed_stream.c tls/trust_bundle.c)
+ src/download/media_worker.cpp src/download/media_job.c src/download/media_queue_io.c src/download/media_http.c src/download/data_worker.cpp src/download/data_job.c src/download/data_queue_io.c src/download/runtime.c src/download/tls_platform.c src/download/mbed_platform.c src/download/http.c src/download/profile.c tls/mbed_stream.c tls/trust_bundle.c)
 target_include_directories(livearea-service PRIVATE include src src/core src/install src/download tls third_party/miniz)
 target_compile_definitions(livearea-service PRIVATE FM_SHARED_DATA_SERVICE MINIZ_NO_MALLOC MINIZ_NO_STDIO NDEBUG MINIZ_LITTLE_ENDIAN=1 MINIZ_USE_UNALIGNED_LOADS_AND_STORES=0)
 if(LP_ENABLE_RE4_TEST)
@@ -50,6 +50,6 @@ target_link_libraries(livearea-service mbedtls ScePaf_stub SceLibKernel_stub Sce
 vita_create_self(livearea-service.suprx livearea-service CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/exports.yml" UNSAFE)
 
 # The SDK library is linked into each producer, not loaded into Shell.
-add_library(livearea-client STATIC client/service_client.c client/data_client.c src/download/data_job.c src/download/data_queue_io.c)
+add_library(livearea-client STATIC client/service_client.c client/data_client.c src/download/media_job.c src/download/media_queue_io.c src/download/data_job.c src/download/data_queue_io.c)
 target_include_directories(livearea-client PUBLIC include)
 target_link_libraries(livearea-client PUBLIC SceLibKernel_stub SceKernelThreadMgr_stub SceIofilemgr_stub SceAppMgr_stub SceRtc_stub SceProcessmgr_stub taihen_stub)

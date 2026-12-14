@@ -7,7 +7,7 @@
 
 <div align="center">
   <img src="https://img.shields.io/badge/STATUS-EXPERIMENTAL-4c9aff?style=for-the-badge" alt="Experimental development">
-  <img src="https://img.shields.io/badge/PROTOCOL-v1-8a63d2?style=for-the-badge" alt="Protocol version 1">
+  <img src="https://img.shields.io/badge/PROTOCOL-v2-8a63d2?style=for-the-badge" alt="Protocol version 2">
   <img src="https://img.shields.io/badge/PLATFORM-PS%20VITA-6f42c1?style=for-the-badge" alt="PlayStation Vita">
   <img src="https://img.shields.io/badge/RUNTIME-SceShell-555555?style=for-the-badge" alt="SceShell resident">
   <a href="LICENSE"><img src="https://img.shields.io/badge/LICENSE-GPL--3.0-2ea44f?style=for-the-badge" alt="GPL-3.0 license"></a>
@@ -22,6 +22,7 @@
 - [Supported Operations](#supported-operations)
 - [Native LiveArea Integration](#native-livearea-integration)
 - [Background Downloads](#background-downloads)
+- [Background Media Transfers](#background-media-transfers)
 - [Local VPK Installation](#local-vpk-installation)
 - [Using LiveAreaPlus](#using-liveareaplus)
 
@@ -66,6 +67,7 @@ LiveAreaPlus is **a service and a developer SDK, not a separate graphical applic
 | Background processing | One resident inside SceShell, independent of the submitting application's lifetime |
 | Local VPK installation | Prepared package metadata, source verification, ZIP extraction and PromoterUtil handoff |
 | Data downloads | HTTPS ZIP transfers with validated response lengths and integrity checks |
+| Media transfer | Separate media ABI 1, HTTP2 transport and staged tracks for client-side finalization |
 | Resume | HTTP Range requests, with previously downloaded bytes rehashed before continuing |
 | Pause and cancellation | Persistent request markers, acknowledged pause state and terminal cancellation result |
 | Extraction | Streaming miniz extraction, CRC verification and destination path validation |
@@ -79,15 +81,16 @@ LiveAreaPlus is **a service and a developer SDK, not a separate graphical applic
 
 | Application | Development build | Use of LiveAreaPlus |
 |---|---|---|
-| Wolff's Store | v1.3.15 Unified Beta, **WFFS90042** | Background data downloads, diagnostics, extraction and download controls |
-| File Manager | v1.06 Unified Beta, **FILEMGR01** | Offline local VPK installation and native installation progress |
+| Wolff's Store | v1.3.16 Unified V2, **WFFS90042** | Background data downloads, diagnostics, extraction and download controls |
+| File Manager | v1.06 Unified V2, **FILEMGR01** | Offline local VPK installation and native installation progress |
+| YouTube on Vita | v0.72 Unified V2 Full / Lite, **YTVCB0001 / YTVCB0002** | Background track transfers and application-side finalization |
 | Other homebrew | SDK integration | Verified HTTPS ZIP data delivery using the public data API |
 
 The paired development VPKs were compiled with exactly the same SUPRX. Their integration is currently experimental. The standard public source also compiles without the optional private R2 fixture.
 
 ## Native LiveArea Integration
 
-LiveAreaPlus uses the system's **SceNotificationUtil** interface rather than rendering a custom notification overlay inside a game. Both the installer and the download worker use the same native progress implementation.
+LiveAreaPlus uses the system's **SceNotificationUtil** interface rather than rendering a custom notification overlay inside a game. The installer, data worker and media worker use the same native progress implementation.
 
 | Notification component | Purpose |
 |---|---|
@@ -222,6 +225,23 @@ LP_ENABLE_RE4_TEST enables the internal Resident Evil 4 file-only test used duri
 
 This option is **OFF** in ordinary builds. It is not a generic private-bucket SDK, a beta authorization system or a mechanism for distributing shared access credentials.
 
+## Background Media Transfers
+
+YouTube on Vita Full and Lite use the same shared resident as the Store and File Manager. The existing HTTP2 hotfix (HTTP/1.1 over verified TLS, not HTTP/2 protocol support) is retained.
+
+| Mode | Resident responsibility | YouTube responsibility |
+|---|---|---|
+| MP3 | Transfer audio track to track1.ready | Verify and convert audio |
+| MP4 (360p / 480p / 720p) | Transfer two tracks to track1.ready and track2.ready | Verify and mux to MP4 |
+
+Media requests use their own ABI 1 record (4448 bytes), queue and status, while sharing networking, scheduling and notifications with the other workers. The source application provides authorized URLs. The service validates ranges and lengths, computes local SHA-256 digests, caps each track at 512 MiB and stops on HTTP 401/403. No new resolver or authorization mechanism is added.
+
+Interrupted media transfers restart a track; terminal errors are not retried automatically. Media pause/resume is not implemented. Close and reopen the corresponding YouTube variant after READY_TO_FINISH to complete the application-side work.
+
+The media-network.log records numerical response details without printing source URLs. Queue records contain URLs and must be redacted before sharing.
+
+[Media integration and testing](docs/media-integration.md)
+
 ## Local VPK Installation
 
 The local installer preserves the File Manager producer contract. The producer prepares and validates package metadata, captures source proof and publishes a local installation job. The resident carries out the subsequent work through the same serialized worker used by the data service.
@@ -266,12 +286,13 @@ LiveAreaPlus does not have a standalone bubble. It is distributed inside a compa
 
 For the paired development builds:
 
-1. Obtain both compatible VPKs from the developer. The current repository publishes source, not a stable end-user VPK.
-2. Install the Store and File Manager builds. Preserve existing saves and application data.
+1. Obtain the compatible VPKs from the developer. The current repository publishes source, not a stable end-user VPK.
+2. Install matching Store, File Manager and YouTube builds as applicable. Preserve existing saves and application data.
 3. Restart the Vita once to retire any independent resident still loaded from an earlier build.
 4. In File Manager, submit a supported local VPK through its background installation workflow.
 5. In Wolff's Store, submit a compatible data download or the diagnostic ZIP. Close the Store when the task indicates that publication is waiting for it.
-6. Open the other application without restarting. It should reuse the shared resident.
+6. In YouTube on Vita, submit a supported media task and reopen YouTube once the tracks are ready.
+7. Open another compatible application without restarting. It should reuse the shared resident.
 
 Reversing the order should work in the same way. Do not mix legacy independent helpers with the paired experimental builds.
 
@@ -287,15 +308,19 @@ If a client reports that another or incompatible LiveArea service is active, clo
 flowchart TD
     A[Wolff's Store] --> C[Client SDK]
     B[File Manager] --> C
+    Y[YouTube on Vita] --> C
     X[Other homebrew] --> C
     C --> R[Readiness and capability negotiation]
     C --> Q1[Data queue ABI 1]
     B --> Q2[Local install queue ABI 2]
+    Y --> Q3[Media queue ABI 1]
     R --> S[One boot-scoped SceShell resident]
     S --> HB[Heartbeat thread]
     S --> W[Serialized task worker]
     Q1 --> W
     Q2 --> W
+    Q3 --> W
+    W --> M[Media transfer]
     W --> H[HTTPS and archive verification]
     W --> P[Local extraction and promotion]
     W --> N[Native notification broker]
@@ -311,13 +336,14 @@ flowchart TD
 | Resident entry point | Start the local runtime, heartbeat and worker | [main.c](src/install/main.c) |
 | Serial worker | Process local commands, VPK jobs and data jobs | [local_queue.cpp](src/install/local_queue.cpp) |
 | Data worker | Transfer, verify, extract and publish data | [data_worker.cpp](src/download/data_worker.cpp) |
+| Media worker | Transfer tracks for application-side finalization | [media_worker.cpp](src/download/media_worker.cpp) |
 | Local install policy | Durable installation state transitions | [local_install.c](src/core/local_install.c) |
 | Native notifications | Shared progress, callback and icon attribution | [native_progress.cpp](src/install/native_progress.cpp) |
 | Queue I/O | Persistent records and task tokens | [data_queue_io.c](src/download/data_queue_io.c), [install_queue.c](src/core/install_queue.c) |
 
 The service uses SceShell's existing runtime and PAF allocation bridge rather than importing an application's heap into Shell. It is built as a freestanding user-mode SUPRX with minimal ScePaf import definitions. The network pool is initialized on demand if required.
 
-The heartbeat has an 8 KiB thread stack and normally checks readiness every 100 ms. The local worker uses a 128 KiB stack and polls the command, local install queue and data queue in sequence. These values describe allocated thread stacks, not total resident memory or measured free-memory overhead. The network path may allocate a 512 KiB initialization pool, TLS contexts and transfer buffers.
+The heartbeat has an 8 KiB thread stack and normally checks readiness every 100 ms. The local worker uses a 128 KiB stack and polls the command, local install queue, data queue and media queue in sequence. These values describe allocated thread stacks, not total resident memory or measured free-memory overhead. The network path may allocate a 512 KiB initialization pool, TLS contexts and transfer buffers.
 
 Heavy work is serialized to avoid two extraction or promotion workers competing for Shell memory and notifications. This also means a long transfer, retry or task waiting for the producer to exit can delay another queued operation. Fair scheduling is not yet implemented.
 
@@ -325,7 +351,7 @@ Heavy work is serialized to avoid two extraction or promotion workers competing 
 
 ### Single Resident Loading
 
-The bundled filename is module/livearea-service.suprx. The internal exported name is FMBackgroundInstaller9, major version 10, retained for compatibility with the legacy duplicate-module guard. The shared protocol has its own explicit readiness tag.
+The bundled filename is module/livearea-service.suprx. The internal exported name is FMBackgroundInstaller9, major version 11, retained for compatibility with the legacy duplicate-module guard. The shared protocol has its own explicit readiness tag.
 
 The client loader performs the following sequence:
 
@@ -347,10 +373,11 @@ Claims are intentionally retained for the boot after a failed load. This is inte
 | LP_CAP_INSTALL | 0x01 | Local VPK installation contract |
 | LP_CAP_DATA | 0x02 | Background ZIP data contract |
 | LP_CAP_R2_TEST | 0x04 | Optional internal private fixture |
+| LP_CAP_MEDIA | 0x08 | Media ABI 1 / HTTP2 transfer contract |
 
-The normal responder is LiveAreaService1:install2,data1,pause,icon. An R2-enabled variant appends ,r2-test. The loader checks exact tags and the requested bitmask. Capability negotiation is not a runtime measurement of binary integrity. The developer must still package identical verified SUPRX bytes in all participating clients.
+The normal responder is LiveAreaService2:install2,data1,media1-http2,pause,icon. An R2-enabled variant appends ,r2-test. The loader checks exact tags and the requested bitmask. Capability negotiation is not a runtime measurement of binary integrity. The developer must still package identical verified SUPRX bytes in all participating clients.
 
-The standard build cannot satisfy a request that requires the R2 test capability. Future incompatible protocol revisions must be handled explicitly, not silently accepted.
+The standard build cannot satisfy a request that requires the R2 test capability. V1 and the old independent media-only resident are incompatible live responders. Upgrade all participating clients and restart. Future incompatible protocol revisions must be handled explicitly, not silently accepted.
 
 A resident stays loaded until the console restarts. Module stop rejects hot-unloading because callbacks and Shell-owned networking resources may remain active.
 
@@ -367,7 +394,10 @@ Include [liveareaplus/client.h](include/liveareaplus/client.h) and link the clie
 | lp_client_status(owner, token, job) | Read the current validated status, falling back to the request if needed |
 | lp_client_pause(owner, token, pause) | Request a pause with 1 or resume after acknowledgment with 0 |
 | lp_client_cancel(owner, token) | Request cancellation of a nonterminal task |
-| lp_data_can_pause(job) | Check whether the task phase and metadata permit a pause |
+| lp_data_can_pause(job) | Check whether the data task phase and metadata permit a pause |
+| lp_media_submit(job) | Publish a validated YouTube media request |
+| lp_media_read(token, leaf, job) | Read a validated media record |
+| lp_media_cancel(token) | Request media cancellation |
 
 All submission and polling calls should be made from an appropriate application worker, not a rendering callback. Keep the task token after submission and revalidate the owner when querying it.
 
@@ -607,7 +637,7 @@ The adapter checks the SUPRX hash at CMake configure time. It packages the commo
 | File Manager | FM_SHARED_DATA_SERVICE=OFF, FM_LIVEAREAPLUS_BINARY and FM_LIVEAREAPLUS_PROBE_BINARY unset |
 | Shared module | LP_ENABLE_RE4_TEST=ON for the paired internal Store beta, with separately provisioned test authorization for its private fixture |
 
-The last configuration is specific to the reviewed isolated beta. New ordinary data clients should use the default public service with LP_ENABLE_RE4_TEST=OFF. Unsetting LP_SERVICE_BINARY retains the legacy build path in the adapter.
+The last configuration is specific to the reviewed isolated beta. New ordinary data clients should use the default public service with LP_ENABLE_RE4_TEST=OFF. Unsetting LP_SERVICE_BINARY retains the legacy build path in the adapter. YouTube uses YTV_UNIFIED_SOURCE, YTV_MEDIA_HELPER and YTV_UNIFIED_SHA256 instead. See [Media integration](docs/media-integration.md).
 
 ## Data and Persistence
 
@@ -623,6 +653,9 @@ Existing queue directories remain in place to preserve their separate ABIs and c
 | ux0:data/FileManager/install-queue-v8/ | Local VPK jobs, ABI 2 (1200-byte record) |
 | ux0:data/FileManager/bginstall-v9.ready | Legacy File Manager compatibility heartbeat |
 | ux0:data/FileManager/bginstall.log | Installer and promotion diagnostics |
+| ux0:data/LiveAreaPlus/media-queue-v1/ | Media jobs, ABI 1 (4448 bytes) |
+| ux0:data/LiveAreaPlus/media-service.ready | Media HTTP2 compatibility heartbeat |
+| ux0:data/LiveAreaPlus/media-network.log | Sanitized response diagnostics |
 
 <details>
 <summary><b>Data task directory</b></summary>
@@ -675,20 +708,21 @@ docs/                   Protocol, migration and validation
 | Default build without private R2 mode | Passed |
 | Internal R2-enabled paired module | Compiled |
 | Data and local installation record contracts | Passed host tests |
-| Store-first and File Manager-first startup | Passed mocked loader tests |
+| All six startup orders of Store, File Manager and YouTube | Passed mocked loader tests |
+| Media ABI and HTTP response validation | Passed host tests |
 | Stale, unknown and legacy readiness responders | Passed mocked loader tests |
 | Failed-load claim and subsequent boot | Passed mocked loader tests |
 | Paired application compilation and VPK integrity | Passed |
 | Same resident bytes in both development VPKs | Verified |
 | Retail notifications, pause/resume, promotion and coexistence | Pending physical validation |
 
-The internal paired module was 329,472 bytes, with SHA-256:
+The previous V1 paired module was 329,472 bytes, with SHA-256:
 
 ```text
 05baa49e4f38b471cbe2c5faaa50f8c771b84d7b2d2b955c6b777120586a83e6
 ```
 
-This is the size and hash of that specific R2-enabled development artifact, not a promised digest for every future build. It is not the measured runtime memory footprint.
+This is historical V1 evidence. The current internal V2 module is 334,592 bytes, SHA-256 2db8d0ea30869d96420d1a2ad13360b9fb217e5160e2c1e6fa4c515dfa2d2ed3. These describe specific development artifacts, not promised digests for future builds. It is not the measured runtime memory footprint.
 
 ### Common Problems
 
@@ -713,6 +747,7 @@ See the complete [physical acceptance matrix](docs/validation.md).
 - The native installer retains a retail SceShell module NID gate of 0x5549BF1F, inherited from the 3.65 development baseline. Other firmware revisions and emulator support are not established.
 - Physical stability, real concurrent startup, icon attribution, recovery under storage interruption and memory pressure remain to be validated.
 - One shared progress implementation replaces File Manager's additional finalization modal in the paired build. Some inherited installation text remains Portuguese.
+- Media finalization still runs in YouTube. No media pause support or successful live CDN transfer is claimed; the previous 403 remains unresolved until physical testing.
 - Generic data delivery supports new data directories, not arbitrary in-place updates, arbitrary authenticated endpoints or a general VPK installer API.
 - Local and data jobs execute serially. No guaranteed FIFO order, preemptive scheduling or simultaneous downloads is claimed.
 - Owner identifiers route tasks but do not isolate trusted homebrew from arbitrary privileged code on a modified console.

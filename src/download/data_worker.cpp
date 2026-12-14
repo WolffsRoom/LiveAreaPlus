@@ -3,6 +3,7 @@
 #include "data_worker.h"
 #include "tls_platform.h"
 #include "liveareaplus/data_job.h"
+#include "liveareaplus/media_job.h"
 #include "liveareaplus/http.h"
 #include "core/background_zip.h"
 #include "native_progress.h"
@@ -70,6 +71,8 @@ static void ready_marker(const char *path,const char *tag,size_t len){
  if(fd>=0){write_all(fd,tag,len);sceIoClose(fd);}
 }
 void lp_data_ready_tick(){
+ sceIoMkdir("ux0:data/LiveAreaPlus",0777);
+ ready_marker(LP_MEDIA_READY,LP_MEDIA_TAG,sizeof(LP_MEDIA_TAG)-1);
  sceIoMkdir("ux0:data/WolffsStoreService",0777);
  ready_marker(LP_DATA_READY,LP_DATA_READY_TAG,sizeof(LP_DATA_READY_TAG)-1);
 #ifdef LP_ENABLE_RE4_TEST
@@ -84,7 +87,7 @@ static int remove_tree(char *p,size_t len,unsigned depth){
  p[len]='/';sceClibMemcpy(p+len+1,ent.d_name,n+1);r=remove_tree(p,len+n+1,depth+1);p[len]=0;if(r<0)break;}
  sceIoDclose(d);return r<0?r:sceIoRmdir(p);
 }
-static int network_ready(){
+int lp_network_ready(){
  static void *pool;
  if(sceSysmoduleIsLoaded(SCE_SYSMODULE_NET)<0&&sceSysmoduleLoadModule(SCE_SYSMODULE_NET)<0)return BAD;
  int fd=sceNetSocket("LPData::Probe",SCE_NET_AF_INET,SCE_NET_SOCK_STREAM,0);
@@ -140,7 +143,7 @@ static int connect_url(Connection*c,uint64_t resume){
  return BAD;
 }
 static int download_archive(const char *path){
- if(network_ready()<0)return -5;
+ if(lp_network_ready()<0)return -5;
  SceIoStat st={};uint64_t resume=sceIoGetstat(path,&st)>=0?(uint64_t)st.st_size:0;
  if(!current->sha256[0]||!current->total||resume>current->total)resume=0;
  mbedtls_sha256_context hash;mbedtls_sha256_init(&hash);int r=mbedtls_sha256_starts(&hash,0);

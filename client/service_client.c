@@ -3,6 +3,7 @@
  * after a failed load claim. The resident also guards duplicate module IDs. */
 #include "liveareaplus/service.h"
 #include "liveareaplus/data_job.h"
+#include "liveareaplus/media_job.h"
 #include <psp2/appmgr.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
@@ -57,7 +58,7 @@ static int ensure_impl(const char*path,unsigned required){
  if(r<0||!SCE_S_ISREG(st.st_mode)||st.st_size<=0)return r<0?r:(int)0x80010016;
  sceIoMkdir("ux0:data",0777);r=sceIoMkdir(LP_SERVICE_DIR,0777);if(r<0&&r!=EXIST)return r;
  // Disk markers alone may survive a reboot: demand a fresh response.
- static const char *markers[]={LP_SERVICE_READY,FM_READY,FM_OLD_READY,FM_V7_READY,LP_DATA_READY,LP_DATA_R2_READY,LP_OLD_READY};
+ static const char *markers[]={LP_SERVICE_READY,FM_READY,FM_OLD_READY,FM_V7_READY,LP_DATA_READY,LP_DATA_R2_READY,LP_OLD_READY,LP_MEDIA_READY};
  for(unsigned i=0;i<sizeof(markers)/sizeof(markers[0]);i++){r=clear_ready(markers[i]);if(r<0)return r;}
  r=wait_ready(required,20);if(r!=LP_SERVICE_BUSY)return r;
  // Do not attempt to replace a known live legacy service.

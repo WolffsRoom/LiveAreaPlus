@@ -2,12 +2,13 @@
 #define LP_SERVICE_H
 #define LP_SERVICE_DIR "ux0:data/LiveAreaPlusService"
 #define LP_SERVICE_READY LP_SERVICE_DIR "/ready"
-#define LP_SERVICE_TAG "LiveAreaService1:install2,data1,pause,icon"
+#define LP_SERVICE_TAG "LiveAreaService2:install2,data1,media1-http2,pause,icon"
 #define LP_SERVICE_TAG_R2 LP_SERVICE_TAG ",r2-test"
 #define LP_CAP_INSTALL 1u
 #define LP_CAP_DATA 2u
 #define LP_CAP_R2_TEST 4u
-#define LP_CAP_ALL (LP_CAP_INSTALL|LP_CAP_DATA|LP_CAP_R2_TEST)
+#define LP_CAP_MEDIA 8u
+#define LP_CAP_ALL (LP_CAP_INSTALL|LP_CAP_DATA|LP_CAP_R2_TEST|LP_CAP_MEDIA)
 #define LP_SERVICE_BUSY (-10003)
 #define LP_SERVICE_MODULE "module/livearea-service.suprx"
 #define LP_SERVICE_RESTART (-10002)
@@ -17,7 +18,7 @@ static inline unsigned lp_service_capabilities(const char *tag){
  const char *a=LP_SERVICE_TAG,*b=LP_SERVICE_TAG_R2;size_t i=0;
  if(!tag)return 0;
  while(a[i]&&tag[i]==a[i])i++;
- if(!a[i]&&!tag[i])return LP_CAP_INSTALL|LP_CAP_DATA;
+ if(!a[i]&&!tag[i])return LP_CAP_INSTALL|LP_CAP_DATA|LP_CAP_MEDIA;
  i=0;while(b[i]&&tag[i]==b[i])i++;
  return !b[i]&&!tag[i]?LP_CAP_ALL:0;
 }
