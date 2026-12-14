@@ -785,7 +785,15 @@ Mbed TLS, miniz and Mozilla CA data retain their respective licensing terms. Pro
 
 ---
 
-<p align="center">
-  <strong>by <a href="https://github.com/WolffsRoom">Wolff's Room</a></strong><br>
-  <a href="https://wolffsroom.store/">wolffsroom.store</a>
-</p>
+<div align="center" style="background-color: #000000; border: 2px solid #ffffff; border-radius: 12px; padding: 20px; color: #ffffff;">
+
+  <a href="https://wolffsroom.github.io/WolffsRoomSite/">
+    <img src="https://github.com/user-attachments/assets/57c4ecdc-c759-41d9-9105-6c10487aad6b" alt="Wolff's Room" width="140">
+  </a>
+
+  <p>
+    <b>Wolff's Room</b>
+  </p>
+
+</div>
+
