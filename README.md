@@ -1,4 +1,14 @@
-<h1 align="center">LiveAreaPlus</h1>
+<div align="center">
+  <img width="180" alt="LiveAreaPlus Icon" src="https://github.com/user-attachments/assets/e1e04a5c-1bff-472d-9e06-0372e38f30be" />
+
+  <br/>
+
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/deb9ac56-4c80-428b-860d-02da23ea17d5" />
+    <source media="(prefers-color-scheme: light)" srcset="https://github.com/user-attachments/assets/af1a05bc-2c7c-4b73-88aa-9ea3edae98e8" />
+    <img width="420" alt="LiveAreaPlus" src="https://github.com/user-attachments/assets/af1a05bc-2c7c-4b73-88aa-9ea3edae98e8" />
+  </picture>
+</div>
 
 <p align="center">
   <strong>Shared Background Installation, Data Downloads and Native LiveArea Notifications</strong><br>
@@ -7,7 +17,6 @@
 
 <div align="center">
   <img src="https://img.shields.io/badge/STATUS-EXPERIMENTAL-4c9aff?style=for-the-badge" alt="Experimental development">
-  <img src="https://img.shields.io/badge/PROTOCOL-v2-8a63d2?style=for-the-badge" alt="Protocol version 2">
   <img src="https://img.shields.io/badge/PLATFORM-PS%20VITA-6f42c1?style=for-the-badge" alt="PlayStation Vita">
   <img src="https://img.shields.io/badge/RUNTIME-SceShell-555555?style=for-the-badge" alt="SceShell resident">
   <a href="LICENSE"><img src="https://img.shields.io/badge/LICENSE-GPL--3.0-2ea44f?style=for-the-badge" alt="GPL-3.0 license"></a>
