@@ -26,6 +26,7 @@ foreach(t mbedcrypto mbedx509 mbedtls)
  target_compile_options(${t} PRIVATE -Os -ffreestanding -fno-builtin -fno-stack-protector -ffunction-sections -fdata-sections)
 endforeach()
 
+option(LP_ENABLE_NATIVE_ICON_HOOK "Experimental Shell notification icon attribution" OFF)
 option(LP_ENABLE_RE4_TEST "Enable pinned RE4 test-only transport (no bundled credentials)" OFF)
 set(PAF_STUB_DIR "${CMAKE_CURRENT_BINARY_DIR}/minimal-stubs")
 if(NOT EXISTS "${PAF_STUB_DIR}/CMakeLists.txt")
@@ -35,18 +36,32 @@ if(NOT EXISTS "${PAF_STUB_DIR}/CMakeLists.txt")
  endif()
 endif()
 add_subdirectory("${PAF_STUB_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/minimal-stubs-build" EXCLUDE_FROM_ALL)
+# Minimal public FW3.60/3.65 notification imports. Older VitaSDK images lack
+# these names although SceShell exports the NIDs; no system hook is involved.
+set(NOTICE_STUB_DIR "${CMAKE_CURRENT_BINARY_DIR}/notice-lsdb-stubs")
+if(NOT EXISTS "${NOTICE_STUB_DIR}/CMakeLists.txt")
+ execute_process(COMMAND vita-libs-gen -c "${CMAKE_CURRENT_SOURCE_DIR}/SceLsdbNotification.yml" "${NOTICE_STUB_DIR}" RESULT_VARIABLE notice_result)
+ if(NOT notice_result EQUAL 0)
+  message(FATAL_ERROR "Notification import generation failed")
+ endif()
+endif()
+add_subdirectory("${NOTICE_STUB_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/notice-lsdb-build" EXCLUDE_FROM_ALL)
 add_executable(livearea-service
- src/install/main.c src/install/native_ui.cpp src/install/native_queue.cpp src/install/native_extract.cpp src/install/local_queue.cpp src/install/native_progress.cpp
+ src/archive/extract_job.c src/archive/extract_queue_io.c src/archive/extract_worker.cpp
+ src/install/main.c src/install/native_ui.cpp src/install/native_queue_standalone.cpp src/install/native_extract.cpp src/install/local_queue.cpp src/install/native_progress.cpp src/install/native_notification.cpp
  src/core/local_install.c src/core/background_zip.c src/core/install_queue.c src/core/source_proof.c src/core/metrics.c legacy/sha1.c third_party/miniz/miniz_tinfl.c
  src/download/media_worker.cpp src/download/media_job.c src/download/media_queue_io.c src/download/media_http.c src/download/data_worker.cpp src/download/data_job.c src/download/data_queue_io.c src/download/runtime.c src/download/tls_platform.c src/download/mbed_platform.c src/download/http.c src/download/profile.c tls/mbed_stream.c tls/trust_bundle.c)
 target_include_directories(livearea-service PRIVATE include src src/core src/install src/download tls third_party/miniz)
 target_compile_definitions(livearea-service PRIVATE FM_SHARED_DATA_SERVICE MINIZ_NO_MALLOC MINIZ_NO_STDIO NDEBUG MINIZ_LITTLE_ENDIAN=1 MINIZ_USE_UNALIGNED_LOADS_AND_STORES=0)
+if(LP_ENABLE_NATIVE_ICON_HOOK)
+ message(FATAL_ERROR "Standalone V2.2 does not support the experimental native icon hook")
+endif()
 if(LP_ENABLE_RE4_TEST)
  target_compile_definitions(livearea-service PRIVATE LP_ENABLE_RE4_TEST)
 endif()
 target_compile_options(livearea-service PRIVATE -Os -Wall -mword-relocations -ffreestanding -fno-builtin -fno-stack-protector -ffunction-sections -fdata-sections "$<$<COMPILE_LANGUAGE:CXX>:-std=gnu++11;-fno-exceptions;-fno-rtti;-fno-threadsafe-statics>")
 target_link_options(livearea-service PRIVATE -Wl,-q -Wl,-e,module_start -Wl,--no-wchar-size-warning -Wl,--undefined=__aeabi_uidiv -Wl,--undefined=__aeabi_uidivmod -Wl,--undefined=__aeabi_idiv -Wl,--undefined=__aeabi_idivmod -Wl,--wrap=sceIoOpen -Wl,--wrap=sceIoRead -Wl,--wrap=sceIoWrite -Wl,--wrap=sceIoClose -nostdlib)
-target_link_libraries(livearea-service mbedtls ScePaf_stub SceLibKernel_stub SceKernelThreadMgr_stub SceKernelModulemgr_stub SceIofilemgr_stub SceSysmodule_stub SceAppMgr_stub SceDriverUser_stub SceNet_stub_weak SceRtc_stub SceProcessmgr_stub SceShellSvc_stub ScePromoterUtil_stub_weak SceNotificationUtil_stub_weak taihen_stub gcc)
+target_link_libraries(livearea-service mbedtls ScePaf_stub SceLibKernel_stub SceKernelThreadMgr_stub SceKernelModulemgr_stub SceIofilemgr_stub SceSysmodule_stub SceAppMgr_stub SceDriverUser_stub SceNet_stub_weak SceRtc_stub SceProcessmgr_stub SceShellSvc_stub ScePromoterUtil_stub_weak SceNotificationUtil_stub_weak SceLsdb_stub_weak taihen_stub gcc)
 vita_create_self(livearea-service.suprx livearea-service CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/exports.yml" UNSAFE)
 
 # The SDK library is linked into each producer, not loaded into Shell.

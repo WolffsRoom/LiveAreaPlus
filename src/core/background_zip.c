@@ -161,7 +161,7 @@ static int extract_archive(FmZipIo *io, uint32_t sfo_crc, int data_mode) {
         if(!data_mode&&!strcmp(name,"sce_sys/param.sfo")) {if(found_sfo||!expected||u32(header+16)!=sfo_crc)goto done;found_sfo=1;}
         if(!data_mode&&!strcmp(name,"eboot.bin")) {if(found_eboot||!expected)goto done;found_eboot=1;}
         if(data_mode && header[5]==3){unsigned mode=(u32(header+38)>>16)&0170000;if(mode&&mode!=0100000&&mode!=0040000)goto done;}
-        if(name[strlen(name)-1]=='/')continue;
+        if(name[strlen(name)-1]=='/'){if(data_mode&&io->directory){int r=io->directory(io->user,name);if(r<0){result=r;goto done;}}continue;}
         int action=io->begin(io->user,name,expected);
         if(action<0){result=action;goto done;}
         if(!action)continue;

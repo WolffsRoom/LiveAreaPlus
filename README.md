@@ -128,19 +128,13 @@ Client applications can also read the persistent byte counters to render their o
 
 ### Notification Icon Attribution
 
-The resident runs inside SceShell, so a native notification does not automatically inherit the producer's game icon. The shared implementation uses a restricted, one-shot owner lookup during the notification call.
+The notification metadata extension updates the **same native progress row** with the target application's icon and launch Title ID. It does not insert an additional completion notice, intercept system owner lookups, or write SQL to AppDB.
 
-It validates the target Title ID and looks for the corresponding installed icon at:
+The adapter matches the Shell progress channel, exact native title/message and row creation evidence, then keeps the returned row ID. If another task replaces that row, metadata updates stop. Icons are validated and cached independently of the temporary package so cleanup does not remove the notification's image. The cache is bounded; an installed application's own icon path is a fallback.
 
-```text
-ux0:app/<TITLE_ID>/sce_sys/icon0.png
-```
+The base producer protocol remains **2.2**, so existing clients keep their disk contracts. A separate `notification.ready` marker (`LiveAreaNotice1`) identifies a resident containing this extension. Install the paired package and reboot once to replace an older boot-scoped module. Old notifications are not retroactively repaired; test with a newly queued installation.
 
-If the target is not installed, it checks the producer's icon instead. The hook is restricted to the Shell process and the notification's lookup window. It does not replace icons on disk or permanently rename another application. If the lookup is unavailable, icon attribution is best effort.
-
-The generic SDK accepts an optional target Title ID separately from the task owner. Arbitrary PNG files and custom artwork for uninstalled games are not supported by this native attribution path.
-
-The download worker includes Portuguese and English notification strings. The inherited local installer still uses Portuguese in portions of its workflow. Full system-language coverage and retail verification of icon attribution remain open.
+Host tests cover the real adapter with mocked native APIs, including completion-row replacement, wrong owners, unrelated events, missing APIs, icon CRC and allocation cleanup. **Firmware 3.65 hardware acceptance remains pending for this revision.** See [Native notification metadata](docs/native-notifications.md).
 
 <details>
 <summary><b>Native implementation details</b></summary>
@@ -148,11 +142,11 @@ The download worker includes Portuguese and English notification strings. The in
 - SceNotificationUtilProgressBegin, ProgressUpdate and ProgressFinish provide the progress lifecycle.
 - The resident defines a 0x570-byte begin packet with compile-time checks for the callback offset (0x4E8) and UTF-16 text layout.
 - Bounded UTF-8 to UTF-16 conversion avoids linking a second PAF C++ runtime into Shell.
-- The owner lookup is installed lazily and restricted to a synchronous notification window.
+- Standalone V2.2 rejects builds with the experimental icon hook enabled.
 - A failed begin call does not necessarily mean an operation failed. The download worker can proceed without a native notification when the channel is idle.
 - A finishing notification may be retried before another operation begins. The module is not hot-unloaded while callbacks may remain referenced by Shell.
 
-See [native_progress.cpp](src/install/native_progress.cpp) and [native_ui.cpp](src/install/native_ui.cpp).
+See [native_progress.cpp](src/install/native_progress.cpp), [native_notification.cpp](src/install/native_notification.cpp) and [native_ui.cpp](src/install/native_ui.cpp).
 
 </details>
 
@@ -749,6 +743,13 @@ This is historical V1 evidence. The current internal V2 module is 334,592 bytes,
 These are diagnostic starting points, not confirmed causes for every firmware error. To report a problem, include firmware version, producer version, the order in which clients were opened, task state, result code, steps to reproduce and relevant logs. Remove credentials and private URLs before attaching logs.
 
 See the complete [physical acceptance matrix](docs/validation.md).
+
+## Standalone V2.2 validation
+
+The previous V1 and V2 build evidence is historical. The standalone diagnostic set contains a common V2.2 resident without compiled taiHookFunction/taiInject symbols. It retains direct TLS, ZIP extraction, promotion and native notification APIs, plus V2.1 rehash diagnostics and partial-file retention. File Manager's diagnostic package excludes the search bridge and external update/search configuration, uses a conventional psmobile LiveArea template, and temporarily skips native media mounts while preserving the native application profile.
+
+See [Standalone migration and tests](docs/standalone-v2.2.md). This revision is not a claim that the freeze is fixed or that physical testing without the optional plugins has already passed.
+
 
 ## Current Status and Limitations
 

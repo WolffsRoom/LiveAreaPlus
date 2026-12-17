@@ -13,7 +13,7 @@ The worker uses the common network initialization pool, Mbed TLS, native notific
 | Wire record | LpMediaJob, magic 0x314d504c, ABI 1, 4448 bytes |
 | Queue | ux0:data/LiveAreaPlus/media-queue-v1 |
 | Legacy media marker | media-service.ready = LPMediaService1-HTTP2 |
-| Shared tag | LiveAreaService2:install2,data1,media1-http2,pause,icon |
+| Shared tag | LiveAreaService2.2:install2,data1,media1-http2,pause,standalone |
 | Media limit | 512 MiB per track |
 | Transfer | 256 KiB bounded ranges, 64 KiB working buffer |
 | Outputs | track1.ready, track2.ready where required |
@@ -51,7 +51,7 @@ The previous independent helper path remains available when YTV_UNIFIED_SOURCE i
 
 ## Migration and validation
 
-All participating clients must embed the same V2 module. Install the matching V2 packages and reboot once to retire a V1 or independent media resident. A V1 client cannot negotiate the V2 tag. Old media-only readiness is also recognized as a conflict, not permission to load another resident.
+All participating clients must embed the same exact standalone V2.2 module for this diagnostic build. Install the matching V2 packages and reboot once to retire a V1 or independent media resident. A V1 client cannot negotiate the V2 tag. Old media-only readiness is also recognized as a conflict, not permission to load another resident.
 
 The host contract suite checks the media ABI, allowed owners, modes, state validation and synthetic HTTP range responses, including terminal 403, invalid length and oversized responses. The mocked loader tests all six startup orders of Store, File Manager and YouTube, stale/legacy/media-only/future tags and failed-load claims. These are not live CDN or firmware tests.
 

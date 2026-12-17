@@ -14,6 +14,8 @@ int main(void){
  assert(!lp_service_capabilities("FMBackgroundInstaller9-Async5"));
  assert(!lp_service_capabilities("WSDownloadService6"));
  assert(!lp_service_capabilities("LiveAreaService1:install2,data1,pause,icon"));
+ assert(!lp_service_capabilities("LiveAreaService2:install2,data1,media1-http2,pause,icon"));
+ assert(!lp_service_capabilities("LiveAreaService2.1:install2,data1,media1-http2,pause,diag"));
  assert(!lp_service_capabilities(LP_SERVICE_TAG "unexpected"));
  assert(!lp_service_capabilities(NULL));
  assert(sizeof(FmInstallJob)==1200&&offsetof(FmInstallJob,source_path)==176);

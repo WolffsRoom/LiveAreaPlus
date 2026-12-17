@@ -1,6 +1,7 @@
 // File Manager / LiveAreaPlus local installer, GPL-3.0-or-later.
 // No SceDownload registration, HTTP transfer or Wi-Fi precondition.
 #include "core/local_install.h"
+#include "liveareaplus/extract_job.h"
 #include "native_extract.h"
 #include "native_queue.h"
 #include "native_progress.h"
@@ -249,6 +250,7 @@ static int run(SceSize, void *) {
     fm_service_process_command();
     if(running)poll_queue();
 #ifdef FM_SHARED_DATA_SERVICE
+    if(running)lp_extract_poll(&running);
     if(running)lp_data_poll(&running);
     if(running)lp_media_poll(&running);
 #endif

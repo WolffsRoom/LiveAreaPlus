@@ -2,7 +2,7 @@
 #define LP_SERVICE_H
 #define LP_SERVICE_DIR "ux0:data/LiveAreaPlusService"
 #define LP_SERVICE_READY LP_SERVICE_DIR "/ready"
-#define LP_SERVICE_TAG "LiveAreaService2:install2,data1,media1-http2,pause,icon"
+#define LP_SERVICE_TAG "LiveAreaService2.2:install2,data1,media1-http2,pause,standalone"
 #define LP_SERVICE_TAG_R2 LP_SERVICE_TAG ",r2-test"
 #define LP_CAP_INSTALL 1u
 #define LP_CAP_DATA 2u

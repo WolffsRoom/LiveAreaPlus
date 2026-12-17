@@ -44,6 +44,7 @@ typedef struct FmZipIo {
     int (*end)(void *, int);
     void *(*alloc)(size_t);
     void (*release)(void *);
+    int (*directory)(void *, const char *); /* optional data-archive empty directories */
 } FmZipIo;
 // Bounded-memory ZIP/ZIP64 extraction. begin returns 0 for metadata already
 // validated/normalized by the app, 1 for a payload file, or a negative error.

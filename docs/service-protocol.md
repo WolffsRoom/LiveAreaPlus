@@ -1,6 +1,6 @@
-# Service protocol 2
+# Service protocol 2.2
 
-The current shared revision uses LiveAreaService2:install2,data1,media1-http2,pause,icon, or the same tag with ,r2-test when internal test mode is compiled. The client accepts an exact known tag and required capability mask. It clears readiness markers and waits for a fresh reply before requesting one load. Atomic boot-scoped claim directories use Shell PID and approximate RTC-minus-uptime boot time with neighboring-second checks. The module manager guard is the final duplicate/legacy protection. RTC adjustments, cross-process races and kernel loader failures still require console testing. A failed or incompatible attempt is not retried by hot-loading a second resident.
+The current shared revision uses LiveAreaService2.2:install2,data1,media1-http2,pause,standalone, or the same tag with ,r2-test when internal test mode is compiled. The client accepts an exact known tag and required capability mask. It clears readiness markers and waits for a fresh reply before requesting one load. Atomic boot-scoped claim directories use Shell PID and approximate RTC-minus-uptime boot time with neighboring-second checks. The module manager guard is the final duplicate/legacy protection. RTC adjustments, cross-process races and kernel loader failures still require console testing. A failed or incompatible attempt is not retried by hot-loading a second resident.
 
 The firmware gate is retained from FM 1.06. The service does not unload notification callbacks. Both clients must use the same pinned bytes. Do not mix with a legacy loaded resident or separately activate the experimental LiveAreaPlus search/update/browser plugin.
 
@@ -20,7 +20,7 @@ See [Media integration](media-integration.md). The ABI is unchanged from the ind
 
 ## Scheduling and notifications
 
-One worker processes command, local queue, data queue and media queue serially. No second TLS/extraction worker or independent notification callback owner is launched. The data worker may continue without a native notice when the channel is idle. A task awaiting application exit can delay subsequent tasks. The notification hook is restricted to the service's synchronous notification lookup and actual Shell process with installed target icon and producer fallback. No app assets or taiHEN configuration are modified.
+One worker processes command, local queue, data queue and media queue serially. No second TLS/extraction worker or independent notification callback owner is launched. The data worker may continue without a native notice when the channel is idle. A task awaiting application exit can delay subsequent tasks. Standalone V2.2 does not install a notification owner hook; the system determines attribution. No app assets or taiHEN configuration are modified.
 
 ## Migration
 

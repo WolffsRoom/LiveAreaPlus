@@ -3,7 +3,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-int fm_native_queue_init(void);
 int fm_native_queue_init_local(void);
 int fm_native_self_update_wait(const char *titleid);
 int fm_native_process_present(int pid);

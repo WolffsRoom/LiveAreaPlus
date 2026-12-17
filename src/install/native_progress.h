@@ -4,6 +4,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+int fm_native_extract_begin(uint32_t token,const char *title);
 int fm_native_progress_begin(uint32_t token,const char *title,const char *titleid);
 int lp_native_download_begin(uint32_t token,const char *title,const char *target,const char *owner);
 void fm_native_progress_language(int pt);

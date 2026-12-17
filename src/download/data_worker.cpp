@@ -25,6 +25,7 @@ extern "C" void sce_paf_free(void *);
 #define STOP ((int)0x80010004)
 #define EXISTS ((int)0x80010011)
 #define NOSPACE ((int)0x8001001c)
+#define KEEP_PARTIAL (-10007)
 static volatile int *active;
 static LpDataJob *current;
 static uint64_t lastReport,rateTime,rateBytes;
@@ -49,7 +50,7 @@ static int report(unsigned state,const char *text,float percent,int force){
  current->state=state;uint64_t now=sceKernelGetProcessTimeWide();
  if(!force&&now-lastReport<1000000)return 0;lastReport=now;
  sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
- int r=lp_data_save(current,"status",force);
+ int r=lp_data_save(current,"status",force&&state!=LP_DATA_DOWNLOAD);
  if(state==LP_DATA_DOWNLOAD){
   if(rateTime&&now>rateTime&&current->downloaded>=rateBytes){double instant=(double)(current->downloaded-rateBytes)*1000000/(now-rateTime);rate=instant>0?(rate>0?rate*.65+instant*.35:instant):0;}else rate=0;
   rateTime=now;rateBytes=current->downloaded;
@@ -143,23 +144,46 @@ static int connect_url(Connection*c,uint64_t resume){
  return BAD;
 }
 static int download_archive(const char *path){
- if(lp_network_ready()<0)return -5;
- SceIoStat st={};uint64_t resume=sceIoGetstat(path,&st)>=0?(uint64_t)st.st_size:0;
- if(!current->sha256[0]||!current->total||resume>current->total)resume=0;
+ trace("network-init-begin",0);int net=lp_network_ready();trace("network-init-end",net);if(net<0)return -5;
+ SceIoStat st={};int stat_result=sceIoGetstat(path,&st);
+ if(stat_result<0&&(uint32_t)stat_result!=0x80010002u)return stat_result;
+ if(stat_result>=0&&(!SCE_S_ISREG(st.st_mode)||st.st_size<0))return BAD;
+ uint64_t resume=stat_result>=0?(uint64_t)st.st_size:0;
+ if(resume&&current->total&&resume>current->total){trace("partial-size-invalid",BAD);return BAD;}
+ if(!current->sha256[0]||!current->total)resume=0;
  mbedtls_sha256_context hash;mbedtls_sha256_init(&hash);int r=mbedtls_sha256_starts(&hash,0);
  unsigned char *buffer=(unsigned char*)sce_paf_malloc(64*1024);Connection*c=(Connection*)sce_paf_malloc(sizeof(Connection));
  if(!buffer||!c){if(buffer)sce_paf_free(buffer);if(c)sce_paf_free(c);mbedtls_sha256_free(&hash);return (int)0x8001000c;}
  sceClibMemset(c,0,sizeof(*c));SceUID fd=-1;
  if(resume){
   SceUID old=sceIoOpen(path,SCE_O_RDONLY,0);if(old<0){r=old;goto done;}
-  for(uint64_t at=0;at<resume;){if(stopped()){r=STOP;break;}unsigned n=resume-at>64*1024?64*1024:(unsigned)(resume-at);int got=sceIoRead(old,buffer,n);if(got<=0){r=BAD;break;}r=mbedtls_sha256_update(&hash,buffer,got);if(r<0)break;at+=got;}
+  trace("rehash-begin-mib",(int)(resume>>20));
+  uint64_t last=0,yield_at=0;
+  current->downloaded=resume;
+  for(uint64_t at=0;at<resume;){
+   if(stopped()){r=STOP;break;}
+   uint64_t now=sceKernelGetProcessTimeWide();
+   if(!last||now-last>=3000000ull){
+    last=now;char msg[112];
+    sceClibSnprintf(msg,sizeof(msg),"%s %u%% (%u/%u MiB)",fm_native_progress_text("Revalidando","Rechecking"),(unsigned)(at*100/resume),(unsigned)(at>>20),(unsigned)(resume>>20));
+    sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
+    fm_native_progress_update(current->total?(float)((double)resume*(current->reserved==LP_DATA_R2_RE4?98:80)/current->total):0,msg);
+    trace("rehash-progress-mib",(int)(at>>20));
+   }
+   unsigned n=resume-at>64*1024?64*1024:(unsigned)(resume-at);
+   int got=sceIoRead(old,buffer,n);if(got<=0){r=got<0?got:BAD;break;}
+   r=mbedtls_sha256_update(&hash,buffer,got);if(r<0)break;at+=got;
+   if(at-yield_at>=1024*1024){yield_at=at;sceKernelDelayThread(1000);}
+  }
+  trace("rehash-end",r);rateTime=0;rateBytes=0;rate=0;
   sceIoClose(old);if(r<0)goto done;
  }
  if(resume!=current->total||!current->total){
-  r=connect_url(c,resume);if(r<0)goto done;
+  trace("connect-begin-mib",(int)(resume>>20));r=connect_url(c,resume);trace("connect-end",r);if(r<0)goto done;
+  trace("http-response",(int)c->headers.status);
   if(c->headers.status!=200&&c->headers.status!=206){r=-(int)c->headers.status;trace("http",r);if(r==-429||r==-500||r==-502||r==-503||r==-504)r=-5;goto done;}
   if(c->headers.chunked||!c->headers.has_length){r=BAD;goto done;}
-  if(c->headers.status==200 && resume){resume=0;mbedtls_sha256_free(&hash);mbedtls_sha256_init(&hash);r=mbedtls_sha256_starts(&hash,0);if(r<0)goto done;}
+  if(c->headers.status==200 && resume){trace("resume-range-not-supported",KEEP_PARTIAL);r=KEEP_PARTIAL;goto done;}
   else if((resume&&c->headers.status!=206)||(!resume&&c->headers.status!=200&&c->headers.status!=206)){r=-(int)c->headers.status;goto done;}
   {uint64_t total=c->headers.status==206?c->headers.range_total:c->headers.length;
    if(!total||total>UINT64_C(17179869184)||(c->headers.status==206&&(!c->headers.has_range||c->headers.range_start!=resume||c->headers.range_end+1!=total||c->headers.length!=total-resume))||(current->total&&current->total!=total)){r=BAD;goto done;}
@@ -345,6 +369,16 @@ void lp_data_poll(volatile int *running){
  if(!titleid[0]&&job->reserved==LP_DATA_R2_RE4)sceClibSnprintf(titleid,sizeof(titleid),"RE4GC0001");
  int notice=lp_native_download_begin(job->token,job->title,titleid,job->owner);trace("notice-icon-hook",fm_native_progress_icon_hook());trace("notice-icon-applied",fm_native_progress_icon_applied());if(notice<0){trace("notice-begin",notice);if(fm_native_progress_busy()){sce_paf_free(job);current=nullptr;return;}}
  trace("start",0);int result=process_job();
+ if((result==-5||result==KEEP_PARTIAL)&&!cancel_requested()&&!pause_requested()&&lp_data_can_pause(job)){
+  char pause[192],part[192];SceIoStat stat={};
+  lp_data_path(part,sizeof(part),job->token,"archive.part");
+  if(sceIoGetstat(part,&stat)>=0&&SCE_S_ISREG(stat.st_mode)&&stat.st_size>0&&(uint64_t)stat.st_size<=job->total){
+   lp_data_path(pause,sizeof(pause),job->token,"pause");
+   SceUID fd=sceIoOpen(pause,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_EXCL,0666);
+   if(fd>=0){int n=sceIoWrite(fd,"1",1);int c=sceIoClose(fd);if(n!=1||c<0)sceIoRemove(pause);}
+   if(exists(pause)){trace("network-retry-preserved",-5);result=STOP;}
+  }
+ }
  if(result==-5&&pause_requested()&&!cancel_requested())result=STOP;
  if(result==STOP&&pause_requested()&&!cancel_requested()){
   job->state=LP_DATA_DOWNLOAD;job->reserved2=LP_DATA_PAUSED;job->result=0;
@@ -367,6 +401,6 @@ void lp_data_poll(volatile int *running){
   char backup[1024];lp_data_path(backup,sizeof(backup),job->token,"diagnostic.previous");
   if(diagnostic_folder_safe(backup)){int removed=remove_tree(backup,strlen(backup),0);if(removed<0)trace("diagnostic-cleanup",removed);}
  }
- if(saved>=0){char path[1024];lp_data_path(path,sizeof(path),job->token,"pause");sceIoRemove(path);lp_data_path(path,sizeof(path),job->token,"archive.part");sceIoRemove(path);lp_data_path(path,sizeof(path),job->token,"stage");remove_tree(path,strlen(path),0);}
+ if(saved>=0){char path[1024];lp_data_path(path,sizeof(path),job->token,"pause");sceIoRemove(path);lp_data_path(path,sizeof(path),job->token,"archive.part");if(result>=0||result==STOP)sceIoRemove(path);else trace("terminal-partial-retained",result);lp_data_path(path,sizeof(path),job->token,"stage");remove_tree(path,strlen(path),0);}
  sce_paf_free(job);current=nullptr;
 }

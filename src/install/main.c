@@ -9,6 +9,8 @@
 #include <psp2/appmgr.h>
 #include <stdint.h>
 #include "native_ui.h"
+#include "native_notification.h"
+#include "liveareaplus/extract_job.h"
 #include "native_queue.h"
 #include "native_progress.h"
 #ifdef FM_SHARED_DATA_SERVICE
@@ -232,6 +234,8 @@ static int promote_thread(SceSize args, void *argp)
       write_file(FM_BG_READY, FM_BG_READY_TAG, sizeof(FM_BG_READY_TAG) - 1);
 #ifdef FM_SHARED_DATA_SERVICE
     lp_data_ready_tick();
+    lp_extract_ready_tick();
+    lp_notice_ready_tick();
 #ifdef LP_ENABLE_RE4_TEST
     if(sceIoGetstat(LP_SERVICE_READY,&stat)<0)write_file(LP_SERVICE_READY,LP_SERVICE_TAG_R2,sizeof(LP_SERVICE_TAG_R2)-1);
 #else
@@ -252,11 +256,7 @@ int module_start(SceSize args, void *argp)
   (void)args;
   (void)argp;
   fm_native_runtime_init();
-#ifdef LP_UNIFIED
-  int initialized = fm_native_queue_init();
-#else
   int initialized = fm_native_queue_init_local();
-#endif
   if (initialized < 0) {
     write_status("service-error", "native-queue-init", initialized);
     // Also covers failures after hooks were installed but before networking
