@@ -5,6 +5,7 @@
 #include "native_extract.h"
 #include "native_queue.h"
 #include "native_progress.h"
+#include "native_notification.h"
 #ifdef FM_SHARED_DATA_SERVICE
 #include "data_worker.h"
 #include "media_worker.h"
@@ -247,6 +248,7 @@ static void poll_queue() {
 }
 static int run(SceSize, void *) {
   while (running) {
+    lp_notice_poll();
     fm_service_process_command();
     if(running)poll_queue();
 #ifdef FM_SHARED_DATA_SERVICE

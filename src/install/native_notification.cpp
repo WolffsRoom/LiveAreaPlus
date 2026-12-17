@@ -11,6 +11,8 @@
 #include <psp2/io/stat.h>
 #include <psp2/io/dirent.h>
 #include <psp2/kernel/clib.h>
+#include <psp2/kernel/threadmgr.h>
+#include <psp2/kernel/processmgr.h>
 #include <stddef.h>
 #include <string.h>
 extern "C" void *sce_paf_malloc(size_t);
@@ -35,7 +37,7 @@ extern "C" int sceLsdbNewEventDatabaseOpen(Db*);
 extern "C" int sceLsdbNewEventDatabaseClose(Db*);
 extern "C" int sceLsdbGetNewEvent(Db*,Event*);
 extern "C" int sceLsdbUpdateNewEvents(const Ref*,uint32_t,uint32_t);
-struct Binding {uint32_t token;char target[12],icon[192],title[256],stage[256];int64_t row,before;uint32_t before_hash;bool enabled,was_bound;};
+struct Binding {uint32_t token;char target[12],icon[192],title[256],stage[256];uint16_t native_title[64],native_stage[64];int64_t row,before;uint32_t before_hash;bool enabled,was_bound,pending,ending;uint64_t pending_since;};
 Binding binding={};
 const uint32_t mask_icon=1u|2u,mask_execution=0x40u;
 void clear(Str&s){if(s.length&&s.data)sce_paf_free(s.data);s={};}
@@ -91,20 +93,54 @@ void apply(Event&e){
  if(r>=0||(uint32_t)r==0x80101005u){binding.row=e.row;fm_install_trace("notice-bound-row",(int)e.row);}
 }
 }
-void lp_notice_prepare(uint32_t token,const char*target){binding={};binding.token=token;if(!target||strlen(target)!=9)return;for(unsigned i=0;i<9;++i)if(!((target[i]>='A'&&target[i]<='Z')||(target[i]>='0'&&target[i]<='9')))return;sceClibSnprintf(binding.target,sizeof(binding.target),"%s",target);binding.enabled=true;cache_icon();}
+void lp_notice_prepare(uint32_t token,const char*target){binding={};binding.token=token;fm_install_trace("notice-extension",LP_NOTICE_REVISION);if(!target||strlen(target)!=9)return;for(unsigned i=0;i<9;++i)if(!((target[i]>='A'&&target[i]<='Z')||(target[i]>='0'&&target[i]<='9')))return;sceClibSnprintf(binding.target,sizeof(binding.target),"%s",target);binding.enabled=true;cache_icon();}
 void lp_notice_before(){
  if(!binding.enabled)return;Read r;binding.before=r.result>=0?r.event.row:0;binding.before_hash=r.result>=0?r.event.hash:0;
- if(binding.row){auto c=candidate(r.event);binding.was_bound=r.result>=0&&lp_notice_bound(&c,binding.row,binding.title,binding.stage);if(!binding.was_bound){binding.enabled=false;fm_install_trace("notice-owner-changed",-1);}}
+ if(binding.row){auto c=candidate(r.event);binding.was_bound=r.result>=0&&(lp_notice_bound(&c,binding.row,binding.title,binding.stage)||(binding.pending&&c.row==binding.row&&c.owner&&c.item&&c.title&&!strcmp(c.owner,"NPXS19999")&&!strcmp(c.item,"g00")&&!strcmp(c.title,binding.title)));if(!binding.was_bound){binding.enabled=false;fm_install_trace("notice-owner-changed",-1);}}
+ binding.pending=false;binding.pending_since=0;
 }
 void lp_notice_after(const uint16_t*title,const uint16_t*stage){
- if(!binding.enabled)return;utf8(binding.title,sizeof(binding.title),title);utf8(binding.stage,sizeof(binding.stage),stage);Read r;if(r.result<0){fm_install_trace("notice-metadata-read",r.result);return;}auto c=candidate(r.event);
- if(!lp_notice_created(&c,binding.before,binding.before_hash,binding.title,binding.stage)){fm_install_trace("notice-correlation-skipped",-1);return;}
- // Keep this same native progress row and its message/action/popup flags.
- if(!binding.icon[0]||!regular(binding.icon))cache_icon();
- apply(r.event);
+ if(!binding.enabled)return;
+ unsigned ti=0;while(title&&ti<63&&title[ti]){binding.native_title[ti]=title[ti];++ti;}while(ti<64)binding.native_title[ti++]=0;
+ unsigned si=0;while(stage&&si<63&&stage[si]){binding.native_stage[si]=stage[si];++si;}while(si<64)binding.native_stage[si++]=0;
+ utf8(binding.title,sizeof(binding.title),title);utf8(binding.stage,sizeof(binding.stage),stage);
+ // NotificationUtil may return before Shell has persisted its IPC request.
+ // Retry briefly on this worker, never on the UI thread or while holding a
+ // native call's lock. A missing API/DB still degrades without blocking install.
+ for(unsigned attempt=0;attempt<12;++attempt){
+  {
+   Read r;
+   if(r.result<0){if((uint32_t)r.result!=0x80101005u){fm_install_trace("notice-metadata-read",r.result);return;}}
+   else{
+    auto c=candidate(r.event);
+    bool same=lp_notice_bound(&c,binding.row,binding.title,binding.stage);
+    bool created=lp_notice_created(&c,binding.before,binding.before_hash,binding.title,binding.stage);
+    if(same||created){
+     if(!binding.icon[0]||!regular(binding.icon))cache_icon();
+     bool correct=r.event.target.data&&!strcmp(r.event.target.data,binding.target)&&r.event.mode==0&&(!binding.icon[0]||(r.event.icon.data&&!strcmp(r.event.icon.data,binding.icon)&&!r.event.icon_size));
+     if(created||!correct)apply(r.event);
+     binding.pending=false;binding.pending_since=0;
+     return;
+    }
+    if(r.event.row!=binding.before&&r.event.title.data&&strcmp(r.event.title.data,binding.title)){
+     binding.enabled=false;fm_install_trace("notice-owner-changed",-3);return;
+    }
+   }
+  }
+  if(attempt+1<12)sceKernelDelayThread(25000);
+ }
+ fm_install_trace("notice-correlation-skipped",-1);
+ binding.pending=true;if(!binding.pending_since)binding.pending_since=sceKernelGetProcessTimeWide();
 }
 void lp_notice_validate(){if(binding.enabled&&binding.row){Read r(binding.row);auto c=candidate(r.event);if(r.result<0||!lp_notice_bound(&c,binding.row,binding.title,binding.stage)){binding.enabled=false;fm_install_trace("notice-owner-changed",-2);}}}
-void lp_notice_end(){binding={};}
+void lp_notice_end(){if(binding.enabled&&binding.pending)binding.ending=true;else binding={};}
+void lp_notice_poll(){
+ if(!binding.enabled||!binding.pending)return;
+ if(sceKernelGetProcessTimeWide()-binding.pending_since>5000000ull){binding={};return;}
+ bool ending=binding.ending;
+ lp_notice_after(binding.native_title,binding.native_stage);
+ if(ending&&!binding.pending)binding={};
+}
 void lp_notice_ready_tick(){
  const char*path="ux0:data/LiveAreaPlusService/notification.ready";SceIoStat st={};if(sceIoGetstat(path,&st)>=0)return;
  SceUID fd=sceIoOpen(path,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_EXCL,0600);if(fd>=0){const char*tag="LiveAreaNotice1";sceIoWrite(fd,tag,strlen(tag));sceIoClose(fd);}

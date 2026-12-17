@@ -43,3 +43,7 @@ Host tests and compilation do not substitute for these physical checks. A failed
 - [NotificationUtil lifecycle](https://docs.vitasdk.org/group__SceNotificationUtilUser.html)
 
 The runtime observations came from this project's test console; no private configuration or database dump is included in this repository.
+
+### Delayed native persistence (revision 3)
+
+Native IPC may return before the event is persisted. The worker retries briefly and preserves a pending completion for at most five seconds, without reissuing ProgressFinish or creating another notice. Tests cover both short and delayed completion, including bounded UTF-16 message copies. Each new channel records `notice-extension: 0x00000003` in the background-install log, identifying resident revision 3.

@@ -31,6 +31,10 @@ int sceIoDread(int fd,SceIoDirent*e){auto&d=dirs[fd];if(d.empty())return 0;std::
 int sceIoDclose(int fd){dirs.erase(fd);return 0;}
 struct Stored {int64_t row=10;uint32_t hash=1;std::string owner="NPXS19999",item="g00",title="Previous",stage="Complete",icon,target="NPXS19999";uint32_t mode=0x20000,action=2,high=14;int64_t type=128;uint8_t fresh=1,popup=1;};
 static Stored stored;
+static Stored deferred;static int deferredTicks=0,delayCalls=0;
+static uint64_t clock_us=1000000;
+uint64_t sceKernelGetProcessTimeWide(){return clock_us;}
+int sceKernelDelayThread(unsigned us){clock_us+=us;++delayCalls;if(deferredTicks&&!--deferredTicks)stored=deferred;return 0;}
 extern "C" int sceLsdbNewEventDatabaseOpen(Db*d){if(dbFail)return -1;d->flag=(void*)1;++opened;return 0;}
 extern "C" int sceLsdbNewEventDatabaseClose(Db*d){assert(d->flag);d->flag=nullptr;++closed;return 0;}
 extern "C" int sceLsdbGetNewEvent(Db*,Event*e){
@@ -57,6 +61,11 @@ int main(){
  lp_notice_prepare(0x1234,"GHUB00001");lp_notice_before();native("GitHub Vita","Preparing (GHUB00001)",true);lp_notice_after(U(u"GitHub Vita"),U(u"Preparing (GHUB00001)"));assert(updates==4);
  stored.title="Other task";lp_notice_before();native("GitHub Vita","Extracting");lp_notice_after(U(u"GitHub Vita"),U(u"Extracting"));assert(updates==4&&allocated.empty());lp_notice_end();
  dbFail=true;lp_notice_prepare(0x1234,"GHUB00001");lp_notice_before();lp_notice_after(U(u"GitHub Vita"),U(u"Preparing (GHUB00001)"));assert(updates==4&&allocated.empty());dbFail=false;
+ lp_notice_end();lp_notice_prepare(0x1234,"GHUB00001");lp_notice_before();deferred=stored;++deferred.row;++deferred.hash;deferred.title="GitHub Vita";deferred.stage="Preparing (GHUB00001)";deferredTicks=2;
+ lp_notice_after(U(u"GitHub Vita"),U(u"Preparing (GHUB00001)"));assert(updates==5&&delayCalls>=2&&!deferredTicks&&allocated.empty());
+ lp_notice_before();deferred=stored;++deferred.row;++deferred.hash;deferred.stage="Installation complete";deferred.target="NPXS19999";deferred.icon.clear();deferredTicks=15;
+ lp_notice_after(U(u"GitHub Vita"),U(u"Installation complete"));assert(updates==5&&binding.pending);lp_notice_end();assert(binding.ending);
+ clock_us+=1000000;lp_notice_poll();assert(updates==6&&!binding.enabled&&stored.target=="GHUB00001"&&allocated.empty());
  unsigned char*bad=pngBytes.data();bad[pngBytes.size()-1]^=1;assert(!png(bad,pngBytes.size()));bad[pngBytes.size()-1]^=1;
  assert(opened==closed&&handles.empty()&&dirs.empty()&&stored.fresh==1&&stored.popup==1);
  puts("PASS real native metadata adapter: PNG cache, first install, update, replaced completion row, app launch ID, unrelated task rejection, lost ownership, missing API, allocator/DB cleanup");
