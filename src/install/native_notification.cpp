@@ -2,6 +2,7 @@
 // SceLsdb ABI: https://docs.vitasdk.org/lsdb_8h_source.html (FW 3.60/3.65).
 // No hook, notification insertion/deletion, AppDB open/close or raw SQL writes.
 #include "native_notification.h"
+#include "service_power.h"
 #include "notification_identity.h"
 #include "native_queue.h"
 #include "core/install_queue.h"
@@ -49,6 +50,7 @@ class Read {
 public:
  Event event={};int result=-1;
  Read(int64_t row=0){
+  lp_power_checkpoint();
   result=sceLsdbNewEventDatabaseOpen(&db);if(result<0)return;opened=true;
   event.row=row;if(!row&&(set(event.owner,"NPXS19999")<0||set(event.item,"g00")<0))return;
   result=sceLsdbGetNewEvent(&db,&event);
@@ -83,6 +85,7 @@ void cache_icon(){
  int r=sceIoRename(temp,binding.icon);if(r<0&&regular(binding.icon)){sceIoRemove(binding.icon);r=sceIoRename(temp,binding.icon);}if(r<0){sceIoRemove(temp);binding.icon[0]=0;}
 }
 void apply(Event&e){
+ lp_power_checkpoint();
  // Metadata updates must not request a second popup. The flags are excluded
  // from the mask, so the existing native popup/new state remains unchanged.
  e.popup=0;
@@ -133,6 +136,7 @@ void lp_notice_after(const uint16_t*title,const uint16_t*stage){
  binding.pending=true;if(!binding.pending_since)binding.pending_since=sceKernelGetProcessTimeWide();
 }
 void lp_notice_validate(){if(binding.enabled&&binding.row){Read r(binding.row);auto c=candidate(r.event);if(r.result<0||!lp_notice_bound(&c,binding.row,binding.title,binding.stage)){binding.enabled=false;fm_install_trace("notice-owner-changed",-2);}}}
+void lp_notice_abort(){binding={};}
 void lp_notice_end(){if(binding.enabled&&binding.pending)binding.ending=true;else binding={};}
 void lp_notice_poll(){
  if(!binding.enabled||!binding.pending)return;

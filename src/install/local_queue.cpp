@@ -5,6 +5,7 @@
 #include "native_extract.h"
 #include "native_queue.h"
 #include "native_progress.h"
+#include "service_power.h"
 #include "native_notification.h"
 #ifdef FM_SHARED_DATA_SERVICE
 #include "data_worker.h"
@@ -21,6 +22,7 @@ extern "C" void sce_paf_free(void *);
 extern "C" void *sce_paf_memalign(size_t,size_t);
 extern "C" void fm_service_process_command(void);
 static volatile int running;
+static volatile int powerStarted;
 static SceUID worker = -1;
 static int save(void *, const FmInstallJob *job) { return fm_queue_write(job); }
 static int snapshot(void *, const FmInstallJob *job) {
@@ -247,7 +249,14 @@ static void poll_queue() {
   {fm_native_progress_finish(job.result);cleanup_terminal(&job);}
 }
 static int run(SceSize, void *) {
+  int power = lp_power_init();
+  __atomic_store_n(&powerStarted, power < 0 ? power : 0, __ATOMIC_RELEASE);
+  if (power < 0) { running = 0; return 0; }
+  fm_install_trace("power-guard-revision", 1);
+  fm_install_trace("power-register", power);
   while (running) {
+    lp_power_checkpoint();
+    lp_power_trace_pending();
     lp_notice_poll();
     fm_service_process_command();
     if(running)poll_queue();
@@ -257,12 +266,14 @@ static int run(SceSize, void *) {
     if(running)lp_media_poll(&running);
 #endif
     for (int i = 0; i < 10 && running; i++)
-      sceKernelDelayThread(100000);
+      sceKernelDelayThreadCB(100000);
   }
+  lp_power_term();
   return 0;
 }
 int fm_local_queue_start() {
   running = 1;
+  __atomic_store_n(&powerStarted, 1, __ATOMIC_RELEASE);
   worker = sceKernelCreateThread("FM::LocalVpkQueue9", run, 0x10000100, 0x20000,
                                  0, 0, nullptr);
   fm_install_trace("init-queue-thread",worker);
@@ -276,6 +287,17 @@ int fm_local_queue_start() {
     sceKernelDeleteThread(worker);
     worker = -1;
     running = 0;
+  }
+  if (result >= 0) {
+    // Registration is local/nonblocking. Do not publish service readiness until
+    // this worker owns a registered callback and can dispatch it.
+    while (__atomic_load_n(&powerStarted, __ATOMIC_ACQUIRE) == 1)
+      sceKernelDelayThread(1000);
+    result = __atomic_load_n(&powerStarted, __ATOMIC_ACQUIRE);
+    if (result < 0) {
+      sceKernelWaitThreadEnd(worker, nullptr, nullptr);
+      sceKernelDeleteThread(worker); worker = -1;
+    }
   }
   return result;
 }

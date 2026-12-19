@@ -384,6 +384,13 @@ The standard build cannot satisfy a request that requires the R2 test capability
 
 A resident stays loaded until the console restarts. Module stop rejects hot-unloading because callbacks and Shell-owned networking resources may remain active.
 
+### Screen lock and system sleep
+
+Jobs continue while the display is off or locked and when the producer leaves the foreground. Active work requests only the auto-suspend keep-awake tick, allowing screen-off. During actual system suspension, the resident gates file/notification work and waits two seconds after resume before proceeding. Updating an already resident service still requires a reboot.
+
+The first console regression test after installation and unlock was successful. Broader testing remains ongoing. Native notification finish failures are retried only three times with backoff, then the notification channel is disabled for that boot so a cancelled job cannot leave an endless retry loop or wake request. See [sleep/resume behavior, evidence and limitations](docs/sleep-resume-guard.md).
+
+
 ## Developer SDK
 
 ### Public Interface

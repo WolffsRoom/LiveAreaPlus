@@ -11,6 +11,7 @@ void lp_notice_before(void);
 void lp_notice_after(const uint16_t*title,const uint16_t*stage);
 void lp_notice_validate(void);
 void lp_notice_end(void);
+void lp_notice_abort(void);
 void lp_notice_poll(void);
 void lp_notice_ready_tick(void);
 #ifdef __cplusplus

@@ -13,6 +13,7 @@
 #include "liveareaplus/extract_job.h"
 #include "native_queue.h"
 #include "native_progress.h"
+#include "service_power.h"
 #ifdef FM_SHARED_DATA_SERVICE
 #include "data_worker.h"
 #include "liveareaplus/service.h"
@@ -34,10 +35,10 @@ SceUID __real_sceIoOpen(const char *file, int flags, SceMode mode);
 int __real_sceIoRead(SceUID fd, void *data, SceSize size);
 int __real_sceIoWrite(SceUID fd, const void *data, SceSize size);
 int __real_sceIoClose(SceUID fd);
-SceUID __wrap_sceIoOpen(const char *file, int flags, SceMode mode) { return __real_sceIoOpen(file, flags, mode); }
-int __wrap_sceIoRead(SceUID fd, void *data, SceSize size) { return __real_sceIoRead(fd, data, size); }
-int __wrap_sceIoWrite(SceUID fd, const void *data, SceSize size) { return __real_sceIoWrite(fd, data, size); }
-int __wrap_sceIoClose(SceUID fd) { return __real_sceIoClose(fd); }
+SceUID __wrap_sceIoOpen(const char *file, int flags, SceMode mode) { lp_power_checkpoint(); return __real_sceIoOpen(file, flags, mode); }
+int __wrap_sceIoRead(SceUID fd, void *data, SceSize size) { lp_power_checkpoint(); return __real_sceIoRead(fd, data, size); }
+int __wrap_sceIoWrite(SceUID fd, const void *data, SceSize size) { lp_power_checkpoint(); return __real_sceIoWrite(fd, data, size); }
+int __wrap_sceIoClose(SceUID fd) { lp_power_checkpoint(); return __real_sceIoClose(fd); }
 
 static SceUID worker = -1;
 static volatile int running = 1;
@@ -121,7 +122,7 @@ static int write_status(const char *state, const char *stage, int result)
 
 static int promote_stat(const char *path){SceIoStat stat;return sceIoGetstat(path,&stat);}
 static int promote_start(const char *path){return scePromoterUtilityPromotePkgWithRif(path,0);}
-static void promote_pause(void){sceKernelDelayThread(100000);}
+static void promote_pause(void){sceKernelDelayThreadCB(100000);lp_power_checkpoint();}
 static int promote_package(const char *package, const char **stage)
 {
   *stage = "load-promoter";
@@ -228,6 +229,7 @@ static int promote_thread(SceSize args, void *argp)
   (void)args;
   (void)argp;
   while (running) {
+    lp_power_checkpoint();
     // Recreate the readiness reply when the client checks an already resident helper.
     SceIoStat stat;
     if (sceIoGetstat(FM_BG_READY, &stat) < 0)

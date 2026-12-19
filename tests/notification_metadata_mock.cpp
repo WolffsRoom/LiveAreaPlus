@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iterator>
 #include "../src/install/native_notification.cpp"
+extern "C" void lp_power_checkpoint(void){}
 static std::set<void*> allocated;
 extern "C" void*sce_paf_malloc(size_t n){void*p=malloc(n);if(p)allocated.insert(p);return p;}
 extern "C" void sce_paf_free(void*p){if(p){assert(allocated.erase(p)==1);free(p);}}

@@ -2,6 +2,7 @@
 // Breezyslasher/playstation-shell-companion, vita/plugin/main.cpp:
 // Begin reads0x570 bytes, callback0x4e8, cancel question0x4f0.
 #include "native_progress.h"
+#include "service_power.h"
 #include "native_notification.h"
 #include "native_queue.h"
 #include "liveareaplus/data_job.h"
@@ -33,7 +34,9 @@ static_assert(offsetof(NoticeBegin, callback) == 0x4e8, "native callback ABI");
 static_assert(sizeof(NoticeBegin) == 0x570, "native Begin read size");
 static volatile int live;
 static bool unavailable, finishing;
-static int finishResult;
+static int finishResult, finishError;
+static unsigned finishAttempts;
+static uint64_t finishRetryAt;
 static uint32_t currentToken;
 static volatile int cancelled;
 static char title[128];
@@ -80,11 +83,13 @@ int fm_native_progress_matches(uint32_t token) {
 }
 int fm_native_progress_cancelled() { return cancelled; }
 static int begin_notice(uint32_t token,const char *name,const char *titleid,const char *fallback,int is_download) {
+  lp_power_checkpoint();
   if (live && finishing)
     fm_native_progress_finish(finishResult);
   if (live)
     return currentToken == token ? 0 : (int)0x80010010;
   cancelled=0;
+  lp_power_task_active(1);
   if (unavailable)
     return (int)0x80010016;
   if (sceSysmoduleIsLoaded(SCE_SYSMODULE_NOTIFICATION_UTIL) < 0) {
@@ -112,7 +117,9 @@ static int begin_notice(uint32_t token,const char *name,const char *titleid,cons
     return r;
   }
   lp_notice_after(p.text.title,p.text.sub);
+  finishAttempts = 0; finishRetryAt = 0; finishError = 0;
   live = true;
+  lp_power_task_active(1);
   currentToken = token;
   cancelled = 0;
   lastPercent = -1;
@@ -130,6 +137,8 @@ int lp_native_download_begin(uint32_t token,const char *name,const char *target,
   return begin_notice(token,name,lp_data_icon_title_valid(target)?target:owner,owner,1);
 }
 int fm_native_status_notice(const char *titleid,const char *name,const char *message) {
+  lp_power_checkpoint();
+  if (unavailable) return (int)0x80010016;
   // ProgressFinish owns the terminal notice for this exact app. Other apps
   // (for example a concurrent native download) retain their own notification.
   if(live && !sceClibStrcmp(currentTitleId,titleid))return 0;
@@ -147,6 +156,7 @@ int fm_native_status_notice(const char *titleid,const char *name,const char *mes
   return r;
 }
 int fm_native_progress_update(float percent, const char *stage) {
+  lp_power_checkpoint();
   if (!live)
     return (int)0x80010016;
   uint64_t now = sceKernelGetProcessTimeWide();
@@ -170,8 +180,9 @@ int fm_native_progress_update(float percent, const char *stage) {
   return r;
 }
 int fm_native_progress_finish(int result) {
-  if (!live)
-    return 0;
+  lp_power_checkpoint();
+  if (!live) { lp_power_task_active(0); return 0; }
+  if (finishing && sceKernelGetProcessTimeWide() < finishRetryAt) return finishError;
   finishing = true;
   finishResult = result;
   SceNotificationUtilProgressFinishParam p = {};
@@ -182,8 +193,19 @@ int fm_native_progress_finish(int result) {
   int r = sceNotificationUtilProgressFinish(&p);
   if(r>=0){lp_notice_after(p.notificationText,p.notificationSubText);lp_notice_end();}
   fm_install_trace("progress-native-finish", r);
+  if (r < 0) {
+    finishError = r; finishRetryAt = sceKernelGetProcessTimeWide() + 1000000ull;
+    if (++finishAttempts >= 3) {
+      // The Shell may have cancelled/retired this channel. Never keep issuing
+      // native IPC indefinitely or prevent sleep after the durable job ended.
+      lp_notice_abort(); unavailable = true; live = false; finishing = false;
+      cancelled = 0; lp_power_task_active(0);
+      fm_install_trace("progress-finish-abandoned", r);
+    }
+  }
   if (r >= 0) {
     live = false;
+    lp_power_task_active(0);
     cancelled = 0;
     finishing = false;
   }
