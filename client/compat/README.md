@@ -1,0 +1,1 @@
+GPL-3.0-or-later. Config document and transaction adapter from WolffsRoom/FileManager, retained byte-for-byte. File Manager links its existing implementation; other clients link this copy. No runtime plugin reload.

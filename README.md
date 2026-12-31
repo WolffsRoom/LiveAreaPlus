@@ -1,14 +1,4 @@
-<div align="center">
-  <img width="180" alt="LiveAreaPlus Icon" src="https://github.com/user-attachments/assets/e1e04a5c-1bff-472d-9e06-0372e38f30be" />
-
-  <br/>
-
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/deb9ac56-4c80-428b-860d-02da23ea17d5" />
-    <source media="(prefers-color-scheme: light)" srcset="https://github.com/user-attachments/assets/af1a05bc-2c7c-4b73-88aa-9ea3edae98e8" />
-    <img width="420" alt="LiveAreaPlus" src="https://github.com/user-attachments/assets/af1a05bc-2c7c-4b73-88aa-9ea3edae98e8" />
-  </picture>
-</div>
+<h1 align="center">LiveAreaPlus</h1>
 
 <p align="center">
   <strong>Shared Background Installation, Data Downloads and Native LiveArea Notifications</strong><br>
@@ -17,6 +7,7 @@
 
 <div align="center">
   <img src="https://img.shields.io/badge/STATUS-EXPERIMENTAL-4c9aff?style=for-the-badge" alt="Experimental development">
+  <img src="https://img.shields.io/badge/PROTOCOL-v2.2-8a63d2?style=for-the-badge" alt="Protocol version 2.2">
   <img src="https://img.shields.io/badge/PLATFORM-PS%20VITA-6f42c1?style=for-the-badge" alt="PlayStation Vita">
   <img src="https://img.shields.io/badge/RUNTIME-SceShell-555555?style=for-the-badge" alt="SceShell resident">
   <a href="LICENSE"><img src="https://img.shields.io/badge/LICENSE-GPL--3.0-2ea44f?style=for-the-badge" alt="GPL-3.0 license"></a>
@@ -28,6 +19,7 @@
 <summary><b>Overview</b></summary>
 
 - [What This Project Is](#what-this-project-is)
+- [Current Source Update](#current-source-update)
 - [Supported Operations](#supported-operations)
 - [Native LiveArea Integration](#native-livearea-integration)
 - [Background Downloads](#background-downloads)
@@ -69,6 +61,22 @@ LiveAreaPlus is **a service and a developer SDK, not a separate graphical applic
 > [!IMPORTANT]
 > The current source is an experimental unified development baseline. Native compilation, package verification and host-side tests have passed. Retail validation of the combined resident remains pending. This is not a public stable binary release or a replacement for every native LiveArea operation.
 
+## Current Source Update
+
+[Publication scope and validation](docs/source-sync-20261231.md)
+
+This snapshot synchronizes the repository with the local File Manager and Wolff’s Store integration work:
+
+- **Power lifecycle:** background work continues with the screen locked; actual suspension gates service work, followed by a resume settling interval. Native finish retries are bounded.
+- **Native notifications:** updates retain the correlated progress row, target icon and launch ID, without creating a second completion notice. Transient popups can still show a generic icon.
+- **Downloads:** GitHub redirects, direct HTTPS/R2 and public Google Drive confirmation flows, streamed response framing and recoverable ZIP publication. Existing authentication rules are preserved.
+- **Optional background VPK delivery:** downloads the package to Downloads, then uses the Store’s existing installer on return. Download completion is separate from installation completion.
+- **Native integration:** finalization busy dialog, opt-in File Manager activity cards, local ZIP extraction and client-side `vdb_daemon` compatibility checks.
+
+The base protocol remains **2.2**. New task types also require their fresh capability markers. Bundle the same resident in participating apps and restart once when replacing an already loaded module. Updating source does not replace the module currently running on a Vita.
+
+Implementation notes: [data transfers](docs/data-transfers-20261219.md), [VPK delivery](docs/background-vpk-downloads.md), [beta transfers](docs/beta-vpk-downloads.md), [notifications](docs/native-notifications-v4.md), [finalization dialog](docs/native-busy-dialog.md), [sleep/resume](docs/sleep-resume-guard.md), [File Manager cards](docs/filemanager-dashboard-v3.md), [ZIP extraction](docs/local-zip-extraction.md) and [plugin compatibility](docs/vdb-compatibility.md).
+
 ## Supported Operations
 
 | Feature | Current implementation |
@@ -80,7 +88,7 @@ LiveAreaPlus is **a service and a developer SDK, not a separate graphical applic
 | Resume | HTTP Range requests, with previously downloaded bytes rehashed before continuing |
 | Pause and cancellation | Persistent request markers, acknowledged pause state and terminal cancellation result |
 | Extraction | Streaming miniz extraction, CRC verification and destination path validation |
-| Native notifications | Shared SceNotificationUtil progress channel, title, processing status and best-effort app icon attribution |
+| Native notifications | Shared SceNotificationUtil progress channel, title, processing status and standard native notification attribution |
 | Data integrity | SHA-256 for network archives, SHA-1 source proof for the local installer and ZIP CRC checks |
 | Persistence | Versioned on-disk queues, recoverable status writes and staged data publication |
 | Developer SDK | C-compatible service discovery, data submission, status, pause and cancel functions |
@@ -90,9 +98,9 @@ LiveAreaPlus is **a service and a developer SDK, not a separate graphical applic
 
 | Application | Development build | Use of LiveAreaPlus |
 |---|---|---|
-| Wolff's Store | v1.3.16 Unified V2, **WFFS90042** | Background data downloads, diagnostics, extraction and download controls |
-| File Manager | v1.06 Unified V2, **FILEMGR01** | Offline local VPK installation and native installation progress |
-| YouTube on Vita | v0.72 Unified V2 Full / Lite, **YTVCB0001 / YTVCB0002** | Background track transfers and application-side finalization |
+| Wolff's Store | Main and isolated development clients | Optional background ZIP/VPK downloads, extraction, diagnostics and download controls |
+| File Manager | v1.06 Standalone, **FILEMGR01** | Offline local VPK installation and native installation progress |
+| YouTube on Vita | v0.72 Standalone Full / Lite, **YTVCB0001 / YTVCB0002** | Background track transfers and application-side finalization |
 | Other homebrew | SDK integration | Verified HTTPS ZIP data delivery using the public data API |
 
 The paired development VPKs were compiled with exactly the same SUPRX. Their integration is currently experimental. The standard public source also compiles without the optional private R2 fixture.
@@ -181,7 +189,7 @@ flowchart TD
 | Redirect limit | Up to eight HTTPS redirect hops for ordinary data jobs |
 | Archive bounds | 16 GiB maximum compressed and expanded data declared by the queue contract |
 
-The current transport requires HTTPS on port 443 and a known response length. Chunked transfer encoding is not accepted. A resumed request expects HTTP 206 with a matching Content-Range. If a server returns a full HTTP 200 response instead, the partial transfer is restarted from zero. A resumed file is hashed again from its beginning before new data is appended.
+The current transport requires HTTPS on port 443. The response-body reader supports validated Content-Length, chunked framing and bounded EOF delivery; individual job types still impose size and integrity requirements. A resumed request expects HTTP 206 with a matching Content-Range. If a server returns a full HTTP 200 response instead, the partial transfer is restarted from zero. A resumed file is hashed again from its beginning before new data is appended.
 
 Retryable network failures use a bounded backoff. Certificate verification and the expected SHA-256 are separate integrity checks. A server returning a successful HTTP response is not sufficient evidence that the requested data is correct.
 
@@ -216,11 +224,11 @@ ExampleGame/
 
 The same root may be wrapped in data/ or ux0/data/. The extracted result is published as ux0:data/ExampleGame/.
 
-Archive entries are checked for unsafe path components, traversal, inconsistent roots and invalid destination names. Extraction uses an owned staging directory, checks CRCs and accounts for extracted bytes. Ordinary jobs do not merge into or overwrite an existing destination directory.
+Archive entries are checked for unsafe path components, traversal, inconsistent roots and invalid destination names. Extraction uses an owned staging directory, checks CRCs and accounts for extracted bytes. The current data pipeline supports staged merges into the declared game root: payload files replace matching files, while existing files absent from the archive are preserved. File/directory conflicts stop publication.
 
 The worker waits until the producer is no longer present before publishing extracted data. It writes a matching .liveareaplus-install receipt into the stage, synchronizes storage and persists COMMIT before the final rename. A matching receipt helps identify an already completed publication after interruption. This is a recovery mechanism, not a guarantee against all storage failures.
 
-For existing data, use a separate application-managed migration or update workflow. The synthetic Store diagnostic is the only narrowly pinned replacement exception in this baseline.
+Publication records support recovery of interrupted swaps. Staging and preserving existing files require additional free space. See [data transfer and merge rules](docs/data-transfers-20261219.md).
 
 ### Optional R2 Test
 
@@ -277,9 +285,9 @@ flowchart TD
 
 The existing promoter workflow checks the canonical staging path before taking ownership. It does not remove a pre-existing package owned by another installer. Once promotion starts, the resident polls PromoterUtil for the final result instead of assuming that the start call completed installation.
 
-Local VPK installation does not require an internet connection. The optional native BGDL export interception and loopback server paths from earlier research are not enabled by the standalone shared build.
+Local VPK installation does not require an internet connection. The legacy native BGDL export interception and loopback server source is excluded from the standalone implementation. There is no dependency on Download Enabler, FMLiveArea, a LiveAreaPlus audit plugin, or native browser/download interception. The resident performs its own HTTPS transfer and local promotion.
 
-An interrupted INSTALLING or PROMOTING record without completion evidence is marked as an error rather than blindly replaying promotion. Local installation uses its own versioned record and prepared source contract. A generic VPK download-and-install function is not part of the current public SDK.
+An interrupted INSTALLING or PROMOTING record without completion evidence is marked as an error rather than blindly replaying promotion. Local installation uses its own versioned record and prepared source contract. Store VPK download jobs use a separate file-delivery contract and do not automatically invoke promotion. Installation remains an explicit action through the existing app installer; see [VPK delivery](docs/background-vpk-downloads.md).
 
 ## Using LiveAreaPlus
 
@@ -352,6 +360,10 @@ Heavy work is serialized to avoid two extraction or promotion workers competing 
 
 ## Service Lifecycle and Compatibility
 
+### Standalone operation
+
+The service requires taiHEN to load its packaged SUPRX in the existing SceShell process, and native Vita firmware services. No taiHEN boot configuration entry or additional homebrew plugin is required by the service. A legacy resident must not be loaded in parallel. This has been verified by source review and compiled symbol inspection, but a clean physical-console test without the three existing optional plugins remains pending.
+
 ### Single Resident Loading
 
 The bundled filename is module/livearea-service.suprx. The internal exported name is FMBackgroundInstaller9, major version 11, retained for compatibility with the legacy duplicate-module guard. The shared protocol has its own explicit readiness tag.
@@ -378,9 +390,9 @@ Claims are intentionally retained for the boot after a failed load. This is inte
 | LP_CAP_R2_TEST | 0x04 | Optional internal private fixture |
 | LP_CAP_MEDIA | 0x08 | Media ABI 1 / HTTP2 transfer contract |
 
-The normal responder is LiveAreaService2:install2,data1,media1-http2,pause,icon. An R2-enabled variant appends ,r2-test. The loader checks exact tags and the requested bitmask. Capability negotiation is not a runtime measurement of binary integrity. The developer must still package identical verified SUPRX bytes in all participating clients.
+The normal responder is LiveAreaService2.2:install2,data1,media1-http2,pause,standalone. An R2-enabled variant appends ,r2-test. The loader checks exact tags and the requested bitmask. Capability negotiation is not a runtime measurement of binary integrity. The developer must still package identical verified SUPRX bytes in all participating clients.
 
-The standard build cannot satisfy a request that requires the R2 test capability. V1 and the old independent media-only resident are incompatible live responders. Upgrade all participating clients and restart. Future incompatible protocol revisions must be handled explicitly, not silently accepted.
+The standard build cannot satisfy a request that requires the R2 test capability. V1, V2, V2.1 and the old independent media-only resident are incompatible live responders. Upgrade all participating clients and restart. Future incompatible protocol revisions must be handled explicitly, not silently accepted.
 
 A resident stays loaded until the console restarts. Module stop rejects hot-unloading because callbacks and Shell-owned networking resources may remain active.
 
@@ -644,7 +656,7 @@ The adapter checks the SUPRX hash at CMake configure time. It packages the commo
 | Client-specific configuration | Required for the paired test |
 |---|---|
 | Store | WS_BACKGROUND_DATA=ON, WS_BACKGROUND_TEST=ON, WS_R2_TEST=ON and WS_BETA_TEST=ON |
-| File Manager | FM_SHARED_DATA_SERVICE=OFF, FM_LIVEAREAPLUS_BINARY and FM_LIVEAREAPLUS_PROBE_BINARY unset |
+| File Manager | FM_SHARED_DATA_SERVICE=OFF, FM_LIVEAREAPLUS_BINARY and FM_LIVEAREAPLUS_PROBE_BINARY unset; FM_STANDALONE_LIVEAREA=ON and FM_DIAG_NO_MEDIA_MOUNTS=ON for the diagnostic File Manager |
 | Shared module | LP_ENABLE_RE4_TEST=ON for the paired internal Store beta, with separately provisioned test authorization for its private fixture |
 
 The last configuration is specific to the reviewed isolated beta. New ordinary data clients should use the default public service with LP_ENABLE_RE4_TEST=OFF. Unsetting LP_SERVICE_BINARY retains the legacy build path in the adapter. YouTube uses YTV_UNIFIED_SOURCE, YTV_MEDIA_HELPER and YTV_UNIFIED_SHA256 instead. See [Media integration](docs/media-integration.md).
@@ -732,7 +744,7 @@ The previous V1 paired module was 329,472 bytes, with SHA-256:
 05baa49e4f38b471cbe2c5faaa50f8c771b84d7b2d2b955c6b777120586a83e6
 ```
 
-This is historical V1 evidence. The current internal V2 module is 334,592 bytes, SHA-256 2db8d0ea30869d96420d1a2ad13360b9fb217e5160e2c1e6fa4c515dfa2d2ed3. These describe specific development artifacts, not promised digests for future builds. It is not the measured runtime memory footprint.
+These are historical artifact measurements, not the digest or memory footprint of this source snapshot. Record the digest of the exact SUPRX bundled in each client. Host tests and a clean native build validate contracts and compilation; console acceptance is recorded separately in the feature documents.
 
 ### Common Problems
 
@@ -743,7 +755,7 @@ This is historical V1 evidence. The current internal V2 module is 334,592 bytes,
 | Pause unavailable | Confirm known size and SHA-256, and that the state is QUEUED or DOWNLOAD |
 | Ready, but processing has not completed | Close the producer if the data job is waiting for publication |
 | Unexpected download restart | Check Range support, content length and whether the URL expired |
-| Data directory already exists | Ordinary jobs refuse to overwrite it. Use an explicit application-managed migration |
+| Data publication fails | Check declared root, file/directory conflicts and free space for staging plus preserved files |
 | Wrong or missing notification icon | Verify the target Title ID and its installed icon. Native attribution is best effort |
 | System software error / C1-3490-6 | Stop testing the affected build, preserve logs and crash dumps, and revert the paired packages if necessary |
 
@@ -757,15 +769,14 @@ The previous V1 and V2 build evidence is historical. The standalone diagnostic s
 
 See [Standalone migration and tests](docs/standalone-v2.2.md). This revision is not a claim that the freeze is fixed or that physical testing without the optional plugins has already passed.
 
-
 ## Current Status and Limitations
 
 - **main** contains the unified experimental service and client source. No stable binary release is claimed.
 - The native installer retains a retail SceShell module NID gate of 0x5549BF1F, inherited from the 3.65 development baseline. Other firmware revisions and emulator support are not established.
 - Physical stability, real concurrent startup, icon attribution, recovery under storage interruption and memory pressure remain to be validated.
-- One shared progress implementation replaces File Manager's additional finalization modal in the paired build. Some inherited installation text remains Portuguese.
+- Progress uses one native channel. A native busy dialog is shown during finalization when Shell UI is available, with a non-blocking fallback. Some inherited text remains Portuguese.
 - Media finalization still runs in YouTube. No media pause support or successful live CDN transfer is claimed; the previous 403 remains unresolved until physical testing.
-- Generic data delivery supports new data directories, not arbitrary in-place updates, arbitrary authenticated endpoints or a general VPK installer API.
+- Data delivery is scoped to the declared game root and staged merge rules, not arbitrary filesystem updates or authenticated endpoints. VPK delivery preserves the existing installer and authentication.
 - Local and data jobs execute serially. No guaranteed FIFO order, preemptive scheduling or simultaneous downloads is claimed.
 - Owner identifiers route tasks but do not isolate trusted homebrew from arbitrary privileged code on a modified console.
 - The optional private R2 test is an internal fixture, not a reusable beta authorization protocol.
@@ -787,7 +798,7 @@ See [Standalone migration and tests](docs/standalone-v2.2.md). This revision is 
 ### Foundations and System Research
 
 - **[TheOfficialFloW](https://github.com/TheOfficialFloW)**: [VitaShell](https://github.com/TheOfficialFloW/VitaShell), file management and package installation foundations.
-- **[GrapheneCt](https://github.com/GrapheneCt)**: [ScePaf-RE](https://github.com/GrapheneCt/ScePaf-RE) and native interface research. The shared build uses minimal import identifiers, not the ScePaf-RE C++ header tree.
+- **[GrapheneCt](https://github.com/GrapheneCt)**: [ScePaf-RE](https://github.com/GrapheneCt/ScePaf-RE) and native interface research. The finalization dialog uses a small vendored subset of PAF dependency headers and native import declarations; see [provenance](third_party/paf/PROVENANCE.md).
 - **[Muhammad Ibrahim / Ibrahim778](https://github.com/Ibrahim778)**: [Better Homebrew Browser](https://github.com/Ibrahim778/BetterHomebrewBrowser) and native installation integration references.
 - **[Breezyslasher](https://github.com/Breezyslasher)**: playstation-shell-companion notification ABI research.
 - **VitaSDK and taiHEN contributors**: toolchain, documentation and the PS Vita homebrew ecosystem.
@@ -802,15 +813,7 @@ Mbed TLS, miniz and Mozilla CA data retain their respective licensing terms. Pro
 
 ---
 
-<div align="center" style="background-color: #000000; border: 2px solid #ffffff; border-radius: 12px; padding: 20px; color: #ffffff;">
-
-  <a href="https://wolffsroom.github.io/WolffsRoomSite/">
-    <img src="https://github.com/user-attachments/assets/57c4ecdc-c759-41d9-9105-6c10487aad6b" alt="Wolff's Room" width="140">
-  </a>
-
-  <p>
-    <b>Wolff's Room</b>
-  </p>
-
-</div>
-
+<p align="center">
+  <strong>by <a href="https://github.com/WolffsRoom">Wolff's Room</a></strong><br>
+  <a href="https://wolffsroom.store/">wolffsroom.store</a>
+</p>

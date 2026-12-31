@@ -5,6 +5,11 @@
 #include "liveareaplus/data_job.h"
 #include "liveareaplus/media_job.h"
 #include "liveareaplus/http.h"
+#include "liveareaplus/http_body.h"
+#include "liveareaplus/transfer_url.h"
+#include "liveareaplus/beta_transfer.h"
+#include "service_power.h"
+#include "data_publish.h"
 #include "core/background_zip.h"
 #include "native_progress.h"
 
@@ -58,9 +63,9 @@ static int report(unsigned state,const char *text,float percent,int force){
   if(pc>100)pc=100;
   unsigned mb=(unsigned)(current->downloaded/1000000),total=(unsigned)(current->total/1000000);
   if(current->total&&rate>1024){unsigned sec=(unsigned)((current->total-current->downloaded)/rate);
-   sceClibSnprintf(sub,sizeof(sub),"%s %u%% | %u/%u MB | %.1f MB/s | %um%02us",fm_native_progress_text("Baixando dados...","Downloading data..."),pc,mb,total,rate/1000000,sec/60,sec%60);
-  }else if(current->total)sceClibSnprintf(sub,sizeof(sub),"%s %u%% | %u/%u MB",fm_native_progress_text("Baixando dados...","Downloading data..."),pc,mb,total);
-  else sceClibSnprintf(sub,sizeof(sub),"%s %u MB",fm_native_progress_text("Baixando dados...","Downloading data..."),mb);
+   sceClibSnprintf(sub,sizeof(sub),"%s %u%% | %u/%u MB | %.1f MB/s | %um%02us",fm_native_progress_text("Baixando...","Downloading..."),pc,mb,total,rate/1000000,sec/60,sec%60);
+  }else if(current->total)sceClibSnprintf(sub,sizeof(sub),"%s %u%% | %u/%u MB",fm_native_progress_text("Baixando...","Downloading..."),pc,mb,total);
+  else sceClibSnprintf(sub,sizeof(sub),"%s %u MB",fm_native_progress_text("Baixando...","Downloading..."),mb);
   fm_native_progress_update(percent,sub);
  }else fm_native_progress_update(percent,text);
  return r;
@@ -72,6 +77,10 @@ static void ready_marker(const char *path,const char *tag,size_t len){
  if(fd>=0){write_all(fd,tag,len);sceIoClose(fd);}
 }
 void lp_data_ready_tick(){
+ ready_marker(LP_ZIP_READY,LP_ZIP_TAG,sizeof(LP_ZIP_TAG)-1);
+ ready_marker(LP_BETA_READY,LP_BETA_TAG,sizeof(LP_BETA_TAG)-1);
+ ready_marker(LP_VPK_READY,LP_VPK_TAG,sizeof(LP_VPK_TAG)-1);
+ ready_marker(LP_DATA_TRANSPORT_READY,LP_DATA_TRANSPORT_TAG,sizeof(LP_DATA_TRANSPORT_TAG)-1);
  sceIoMkdir("ux0:data/LiveAreaPlus",0777);
  ready_marker(LP_MEDIA_READY,LP_MEDIA_TAG,sizeof(LP_MEDIA_TAG)-1);
  sceIoMkdir("ux0:data/WolffsStoreService",0777);
@@ -98,121 +107,93 @@ int lp_network_ready(){
  if(r<0){sce_paf_free(pool);pool=nullptr;}return r;
 }
 struct Connection { LpVitaTlsContext context;LpTlsPlatform platform;LpTlsStream *tls;char buffer[16385];size_t prefix,used;LpHttpHeaders headers; };
-static void close_connection(Connection *c){if(c->tls){lp_tls_close(c->tls);c->tls=nullptr;}}
+static void close_connection(Connection*c){if(c->tls){lp_tls_close(c->tls);c->tls=nullptr;}}
+static int body_source(void*u,void*p,size_t n){
+ Connection*c=(Connection*)u;if(stopped())return STOP;lp_power_checkpoint();
+ if(c->prefix<c->used){size_t take=c->used-c->prefix;if(take>n)take=n;memcpy(p,c->buffer+c->prefix,take);c->prefix+=take;return (int)take;}
+ c->context.deadline=sceKernelGetProcessTimeWide()+UINT64_C(15000000);return lp_tls_read(c->tls,p,n);
+}
 static int connect_url(Connection*c,uint64_t resume){
  char url[LP_HTTP_URL_CAP],next[LP_HTTP_URL_CAP],request[8192];
- sceClibSnprintf(url,sizeof(url),"%s",current->url);c->tls=nullptr;
- for(unsigned hop=0;hop<=8;++hop){
-  if(stopped())return STOP;
-  LpHttpsEndpoint ep;int r=lp_https_endpoint(url,strlen(url),&ep);if(r<0)return BAD;
-  lp_vita_tls_platform(&c->context,&c->platform);
-  r=lp_tls_open(&c->platform,url,strlen(url),&c->tls);if(r<0){trace("tls-open",r);return r;}
+ if(lp_transfer_url(current->url,url,sizeof(url))<0)return BAD;c->tls=nullptr;
+ for(unsigned hop=0;hop<=10;hop++){
+  if(stopped())return STOP;lp_power_checkpoint();
+  LpHttpsEndpoint ep;int r=lp_https_endpoint(url,strlen(url),&ep);if(r<0||ep.port!=443)return BAD;
+  lp_vita_tls_platform(&c->context,&c->platform);r=lp_tls_open(&c->platform,url,strlen(url),&c->tls);if(r<0){trace("tls-open",r);return r;}
   int n=0;
-  if(current->reserved==LP_DATA_R2_RE4){
-#ifndef LP_ENABLE_RE4_TEST
-   return BAD;
-#endif
-   if(hop||strcmp(url,LP_DATA_R2_URL)||strcmp(ep.host,"downloads.wolffsroom.store")||ep.port!=443)return BAD;
-   r=lp_tls_handshake(c->tls);if(r<0||!lp_tls_verified(c->tls)){trace("r2-tls-auth",r);return r<0?r:BAD;}
-   if(stopped())return STOP;
-   char key[67]={};SceUID file=sceIoOpen("ux0:data/WolffsStoreBgTest/r2-token.txt",SCE_O_RDONLY,0);
-   if(file<0)return -403;
-   int got=sceIoRead(file,key,67);sceIoClose(file);
-   while(got>0&&(key[got-1]=='\r'||key[got-1]=='\n'))key[--got]=0;
-   int valid=got==64;
+  // Use the owner's existing token only for this exact configured endpoint.
+  // Redirected requests are rebuilt, so credentials never follow another URL.
+  if(lp_beta_job(current)&&!strcmp(url,current->url)){
+   r=lp_tls_handshake(c->tls);if(r<0||!lp_tls_verified(c->tls))return r<0?r:BAD;
+   char credential[65]={},device[65]={},path[160];
+   const char*root=!strcmp(current->owner,"WFFS00042")?"ux0:data/WolffsStore":"ux0:data/WolffsStoreBgTest";
+   const char*leaves[2]={"beta-credential","beta-device"};char*values[2]={credential,device};int valid=1;
+   for(unsigned i=0;i<2;i++){sceClibSnprintf(path,sizeof(path),"%s/%s",root,leaves[i]);SceUID fd=sceIoOpen(path,SCE_O_RDONLY,0);if(fd<0){valid=0;break;}int got=sceIoRead(fd,values[i],65);sceIoClose(fd);if(got!=64){valid=0;break;}}
+   n=valid?lp_beta_request(current,url,device,credential,(unsigned long long)resume,request,sizeof(request)):-1;
+   sceClibMemset(credential,0,sizeof(credential));sceClibMemset(device,0,sizeof(device));
+   if(n<0){sceClibMemset(request,0,sizeof(request));return -403;}
+  }else if(!strcmp(url,LP_DATA_R2_URL)&&(!strcmp(current->owner,"WFFS90042")||!strcmp(current->owner,"WFFS00042"))){
+   r=lp_tls_handshake(c->tls);if(r<0||!lp_tls_verified(c->tls))return r<0?r:BAD;
+   char key[67]={};const char*path=!strcmp(current->owner,"WFFS90042")?"ux0:data/WolffsStoreBgTest/r2-token.txt":"ux0:data/WolffsStore/r2-token.txt";
+   SceUID fd=sceIoOpen(path,SCE_O_RDONLY,0);if(fd<0)return -403;int got=sceIoRead(fd,key,sizeof(key));sceIoClose(fd);
+   while(got>0&&(key[got-1]=='\r'||key[got-1]=='\n'))key[--got]=0;int valid=got==64;
    for(int i=0;valid&&i<64;i++)if(!((key[i]>='0'&&key[i]<='9')||(key[i]>='a'&&key[i]<='f')))valid=0;
-   if(valid)n=sceClibSnprintf(request,sizeof(request),"GET %s HTTP/1.1\r\nHost: %s\r\nRange: bytes=%llu-\r\nAuthorization: Bearer %.64s\r\nAccept-Encoding: identity\r\nUser-Agent: LiveAreaPlus-Data/1\r\nConnection: close\r\n\r\n",ep.target,ep.host,(unsigned long long)resume,key);
+   if(valid)n=sceClibSnprintf(request,sizeof(request),"GET %s HTTP/1.1\r\nHost: %s\r\nRange: bytes=%llu-\r\nAuthorization: Bearer %.64s\r\nAccept: application/octet-stream\r\nAccept-Encoding: identity\r\nUser-Agent: LiveAreaPlus-Transfer/1\r\nConnection: close\r\n\r\n",ep.target,ep.host,(unsigned long long)resume,key);
    sceClibMemset(key,0,sizeof(key));if(!valid)return -403;
-  }else n=sceClibSnprintf(request,sizeof(request),"GET %s HTTP/1.1\r\nHost: %s\r\nRange: bytes=%llu-\r\nAccept-Encoding: identity\r\nUser-Agent: LiveAreaPlus-Data/1\r\nConnection: close\r\n\r\n",ep.target,ep.host,(unsigned long long)resume);
-  if(ep.port!=443||n<=0||n>=(int)sizeof(request)){sceClibMemset(request,0,sizeof(request));return BAD;}
-  int sent=lp_tls_write(c->tls,request,n);sceClibMemset(request,0,sizeof(request));
-  if(sent<0)return -5;
+  }else n=sceClibSnprintf(request,sizeof(request),"GET %s HTTP/1.1\r\nHost: %s\r\nRange: bytes=%llu-\r\nAccept: application/octet-stream\r\nAccept-Encoding: identity\r\nUser-Agent: LiveAreaPlus-Transfer/1\r\nConnection: close\r\n\r\n",ep.target,ep.host,(unsigned long long)resume);
+  if(n<=0||n>=(int)sizeof(request)){sceClibMemset(request,0,sizeof(request));return BAD;}
+  int sent=lp_tls_write(c->tls,request,n);sceClibMemset(request,0,sizeof(request));if(sent<0)return -5;
   c->used=c->prefix=0;
-  for(;;){
-   if(c->used>=16384||stopped())return stopped()?STOP:BAD;
-   int got=lp_tls_read(c->tls,c->buffer+c->used,16384-c->used);if(got<=0)return -5;c->used+=got;c->buffer[c->used]=0;
-   char *end=strstr(c->buffer,"\r\n\r\n");if(end){c->prefix=(size_t)(end-c->buffer)+4;break;}
-  }
+  for(;;){if(c->used>=16384||stopped())return stopped()?STOP:BAD;int got=lp_tls_read(c->tls,c->buffer+c->used,16384-c->used);if(got<=0)return -5;c->used+=got;c->buffer[c->used]=0;char*end=strstr(c->buffer,"\r\n\r\n");if(end){c->prefix=end-c->buffer+4;break;}}
   r=lp_http_headers(c->buffer,c->prefix,&c->headers);if(r<0||!lp_tls_verified(c->tls))return BAD;
   unsigned status=c->headers.status;
-  if(status==301||status==302||status==303||status==307||status==308){
-   if(current->reserved==LP_DATA_R2_RE4||hop==8||lp_https_redirect(url,c->headers.location,next,sizeof(next))<0)return BAD;
-   close_connection(c);sceClibMemcpy(url,next,strlen(next)+1);continue;
+  if(status==301||status==302||status==303||status==307||status==308){if(hop==10||lp_https_redirect(url,c->headers.location,next,sizeof(next))<0)return BAD;close_connection(c);strcpy(url,next);continue;}
+  if(status==200&&lp_transfer_html_type(c->headers.content_type)){
+   char*html=(char*)sce_paf_malloc(65537);if(!html)return (int)0x8001000c;LpHttpBody body;lp_http_body_init(&body,&c->headers,c,body_source);size_t at=0;int got=0;
+   while(at<65536&&(got=lp_http_body_read(&body,html+at,65536-at))>0)at+=got;html[at]=0;
+   r=got<0?got:at==65536?BAD:lp_transfer_drive_form(url,html,at,next,sizeof(next));
+   if(r<0&&(strstr(html,"Quota exceeded")||strstr(html,"Too many users")))r=-429;
+   sce_paf_free(html);if(r<0||hop==10)return r<0?r:BAD;close_connection(c);strcpy(url,next);continue;
   }
   return 0;
- }
- return BAD;
+ }return BAD;
 }
-static int download_archive(const char *path){
- trace("network-init-begin",0);int net=lp_network_ready();trace("network-init-end",net);if(net<0)return -5;
- SceIoStat st={};int stat_result=sceIoGetstat(path,&st);
- if(stat_result<0&&(uint32_t)stat_result!=0x80010002u)return stat_result;
- if(stat_result>=0&&(!SCE_S_ISREG(st.st_mode)||st.st_size<0))return BAD;
- uint64_t resume=stat_result>=0?(uint64_t)st.st_size:0;
- if(resume&&current->total&&resume>current->total){trace("partial-size-invalid",BAD);return BAD;}
- if(!current->sha256[0]||!current->total)resume=0;
- mbedtls_sha256_context hash;mbedtls_sha256_init(&hash);int r=mbedtls_sha256_starts(&hash,0);
- unsigned char *buffer=(unsigned char*)sce_paf_malloc(64*1024);Connection*c=(Connection*)sce_paf_malloc(sizeof(Connection));
- if(!buffer||!c){if(buffer)sce_paf_free(buffer);if(c)sce_paf_free(c);mbedtls_sha256_free(&hash);return (int)0x8001000c;}
- sceClibMemset(c,0,sizeof(*c));SceUID fd=-1;
- if(resume){
-  SceUID old=sceIoOpen(path,SCE_O_RDONLY,0);if(old<0){r=old;goto done;}
-  trace("rehash-begin-mib",(int)(resume>>20));
-  uint64_t last=0,yield_at=0;
-  current->downloaded=resume;
-  for(uint64_t at=0;at<resume;){
-   if(stopped()){r=STOP;break;}
-   uint64_t now=sceKernelGetProcessTimeWide();
-   if(!last||now-last>=3000000ull){
-    last=now;char msg[112];
-    sceClibSnprintf(msg,sizeof(msg),"%s %u%% (%u/%u MiB)",fm_native_progress_text("Revalidando","Rechecking"),(unsigned)(at*100/resume),(unsigned)(at>>20),(unsigned)(resume>>20));
-    sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
-    fm_native_progress_update(current->total?(float)((double)resume*(current->reserved==LP_DATA_R2_RE4?98:80)/current->total):0,msg);
-    trace("rehash-progress-mib",(int)(at>>20));
-   }
-   unsigned n=resume-at>64*1024?64*1024:(unsigned)(resume-at);
-   int got=sceIoRead(old,buffer,n);if(got<=0){r=got<0?got:BAD;break;}
-   r=mbedtls_sha256_update(&hash,buffer,got);if(r<0)break;at+=got;
-   if(at-yield_at>=1024*1024){yield_at=at;sceKernelDelayThread(1000);}
+static int download_archive(const char*path){
+ trace("network-init-begin",0);int r=lp_network_ready();trace("network-init-end",r);if(r<0)return -5;
+ SceIoStat st={};int sr=sceIoGetstat(path,&st);if(sr<0&&(uint32_t)sr!=0x80010002u)return sr;
+ uint64_t resume=sr>=0?(uint64_t)st.st_size:0,expected=current->total;
+ if(!current->sha256[0]||!expected)resume=0;if(resume>expected&&expected)return BAD;
+ Connection*c=(Connection*)sce_paf_malloc(sizeof(Connection));unsigned char*buffer=(unsigned char*)sce_paf_malloc(65536);
+ if(!c||!buffer){if(c)sce_paf_free(c);if(buffer)sce_paf_free(buffer);return (int)0x8001000c;}memset(c,0,sizeof(*c));
+ mbedtls_sha256_context hash;mbedtls_sha256_init(&hash);r=mbedtls_sha256_starts(&hash,0);SceUID fd=-1;
+ if(r>=0&&resume){
+  fd=sceIoOpen(path,SCE_O_RDONLY,0);if(fd<0){r=fd;goto done;}current->downloaded=0;
+  while(current->downloaded<resume){if(stopped()){r=STOP;goto done;}unsigned want=resume-current->downloaded>65536?65536:(unsigned)(resume-current->downloaded);int got=sceIoRead(fd,buffer,want);if(got<=0){r=BAD;goto done;}r=mbedtls_sha256_update(&hash,buffer,got);if(r<0)goto done;current->downloaded+=got;report(LP_DATA_DOWNLOAD,fm_native_progress_text("Revalidando...","Rechecking..."),0,0);}
+  sceIoClose(fd);fd=-1;
+ }
+ if(r<0)goto done;
+ if(!expected||resume!=expected){
+  r=connect_url(c,resume);if(r<0)goto done;
+  if(c->headers.status==200&&resume){r=KEEP_PARTIAL;goto done;}
+  if((resume&&c->headers.status!=206)||(!resume&&c->headers.status!=200&&c->headers.status!=206)){r=-(int)c->headers.status;goto done;}
+  uint64_t announced=c->headers.status==206?c->headers.range_total:c->headers.has_length?c->headers.length:0;
+  if(announced>UINT64_C(17179869184)||(expected&&announced&&expected!=announced)||(c->headers.status==206&&(!c->headers.has_range||c->headers.range_start!=resume||c->headers.range_end+1!=announced))){r=BAD;goto done;}
+  current->total=announced?announced:expected;current->downloaded=resume;
+  uint64_t capacity=0,free=0;r=sceAppMgrGetDevInfo("ux0:",&capacity,&free);if(r<0)goto done;if(free<(current->total?current->total-resume:0)+8*1024*1024){r=NOSPACE;goto done;}
+  fd=sceIoOpen(path,SCE_O_WRONLY|SCE_O_CREAT|(resume?0:SCE_O_TRUNC),0666);if(fd<0){r=fd;goto done;}if(resume&&sceIoLseek(fd,resume,SCE_SEEK_SET)!=(int64_t)resume){r=BAD;goto done;}
+  LpHttpBody body;lp_http_body_init(&body,&c->headers,c,body_source);uint64_t checked=resume;
+  for(;;){if(stopped()){r=STOP;goto done;}int got=lp_http_body_read(&body,buffer,65536);if(got<0){r=got;goto done;}if(!got)break;
+   if((uint64_t)got>UINT64_C(17179869184)-current->downloaded||(current->total&&(uint64_t)got>current->total-current->downloaded)){r=BAD;goto done;}
+   if(current->downloaded-checked>=8*1024*1024){checked=current->downloaded;r=sceAppMgrGetDevInfo("ux0:",&capacity,&free);if(r<0)goto done;if(free<(uint64_t)got+8*1024*1024){r=NOSPACE;goto done;}}
+   r=write_all(fd,buffer,got);if(r<0)goto done;r=mbedtls_sha256_update(&hash,buffer,got);if(r<0)goto done;current->downloaded+=got;
+   r=report(LP_DATA_DOWNLOAD,fm_native_progress_text("Baixando...","Downloading..."),current->total?(float)((double)current->downloaded*80/current->total):0,0);if(r<0)goto done;sceKernelDelayThread(1000);
   }
-  trace("rehash-end",r);rateTime=0;rateBytes=0;rate=0;
-  sceIoClose(old);if(r<0)goto done;
+  if(current->total&&current->downloaded!=current->total){r=BAD;goto done;}current->total=current->downloaded;
  }
- if(resume!=current->total||!current->total){
-  trace("connect-begin-mib",(int)(resume>>20));r=connect_url(c,resume);trace("connect-end",r);if(r<0)goto done;
-  trace("http-response",(int)c->headers.status);
-  if(c->headers.status!=200&&c->headers.status!=206){r=-(int)c->headers.status;trace("http",r);if(r==-429||r==-500||r==-502||r==-503||r==-504)r=-5;goto done;}
-  if(c->headers.chunked||!c->headers.has_length){r=BAD;goto done;}
-  if(c->headers.status==200 && resume){trace("resume-range-not-supported",KEEP_PARTIAL);r=KEEP_PARTIAL;goto done;}
-  else if((resume&&c->headers.status!=206)||(!resume&&c->headers.status!=200&&c->headers.status!=206)){r=-(int)c->headers.status;goto done;}
-  {uint64_t total=c->headers.status==206?c->headers.range_total:c->headers.length;
-   if(!total||total>UINT64_C(17179869184)||(c->headers.status==206&&(!c->headers.has_range||c->headers.range_start!=resume||c->headers.range_end+1!=total||c->headers.length!=total-resume))||(current->total&&current->total!=total)){r=BAD;goto done;}
-   current->total=total;uint64_t cap=0,free=0;r=sceAppMgrGetDevInfo("ux0:",&cap,&free);if(r<0||free<total-resume+8*1024*1024){r=NOSPACE;goto done;}}
-  fd=sceIoOpen(path,SCE_O_WRONLY|SCE_O_CREAT|(resume?0:SCE_O_TRUNC),0666);if(fd<0){r=fd;goto done;}
-  if(resume&&sceIoLseek(fd,(int64_t)resume,SCE_SEEK_SET)!=(int64_t)resume){r=BAD;goto done;}
-  current->downloaded=resume;
-  while(current->downloaded<current->total){
-   if(stopped()){r=STOP;goto done;}
-   unsigned want=current->total-current->downloaded>64*1024?64*1024:(unsigned)(current->total-current->downloaded);unsigned filled=0;
-   while(filled<want){
-    if(stopped()){r=STOP;goto done;}
-    if(c->prefix<c->used){unsigned take=(unsigned)(c->used-c->prefix);if(take>want-filled)take=want-filled;sceClibMemcpy(buffer+filled,c->buffer+c->prefix,take);c->prefix+=take;filled+=take;}
-    else{c->context.deadline=sceKernelGetProcessTimeWide()+UINT64_C(15000000);unsigned read_size=want-filled;if(read_size>65536)read_size=65536;int got=lp_tls_read(c->tls,buffer+filled,read_size);if(got<=0){r=-5;goto done;}filled+=got;}
-   }
-   r=write_all(fd,buffer,filled);if(r<0)goto done;r=mbedtls_sha256_update(&hash,buffer,filled);if(r<0)goto done;
-   current->downloaded+=filled;r=report(LP_DATA_DOWNLOAD,current->reserved==LP_DATA_R2_RE4?"Baixando dados...":"Baixando dados...",(float)((double)current->downloaded*(current->reserved==LP_DATA_R2_RE4?98:80)/current->total),0);if(r<0)goto done;sceKernelDelayThread(1000);
-  }
-  if(c->prefix<c->used){r=BAD;goto done;}
- }
- {unsigned char digest[32];char hex[65];r=mbedtls_sha256_finish(&hash,digest);if(r<0)goto done;
-  for(unsigned i=0;i<32;i++)sceClibSnprintf(hex+i*2,3,"%02x",digest[i]);
-  if(current->sha256[0]&&strcmp(hex,current->sha256)){r=(int)0x8001004A;trace("sha256-mismatch",r);goto done;}
-  sceClibMemcpy(current->sha256,hex,sizeof(hex));current->downloaded=current->total;r=0;
- }
-done:
- if(fd>=0){int closed=sceIoClose(fd);if(r>=0&&closed<0)r=closed;}
- close_connection(c);sce_paf_free(c);sce_paf_free(buffer);mbedtls_sha256_free(&hash);return r;
+ {unsigned char digest[32];char hex[65];r=mbedtls_sha256_finish(&hash,digest);if(r<0)goto done;for(unsigned i=0;i<32;i++)sceClibSnprintf(hex+i*2,3,"%02x",digest[i]);if(current->sha256[0]&&strcmp(hex,current->sha256)){r=(int)0x8001004a;trace("sha256-mismatch",r);goto done;}memcpy(current->sha256,hex,65);r=0;}
+done:if(fd>=0){int closed=sceIoClose(fd);if(r>=0&&closed<0)r=closed;}close_connection(c);sce_paf_free(c);sce_paf_free(buffer);mbedtls_sha256_free(&hash);return r;
 }
+
 struct Extraction {SceUID input,output;bool scan;uint64_t limit,files;char stage[192],path[1024];};
 static int read_zip(void*u,uint64_t at,void*p,size_t n){Extraction*x=(Extraction*)u;if(stopped())return STOP;if(sceIoLseek(x->input,at,SCE_SEEK_SET)!=(int64_t)at)return BAD;for(size_t done=0;done<n;){int got=sceIoRead(x->input,(char*)p+done,n-done);if(got<=0)return BAD;done+=got;}return 0;}
 static int begin_file(void*u,const char*name,uint64_t size){
@@ -238,7 +219,7 @@ static int diagnostic_folder_safe(const char*path){
  sceIoDclose(fd);return safe&&r>=0;
 }
 static int target_available(const char*target){
- return !exists(target)||(lp_data_is_diagnostic(current)&&diagnostic_folder_safe(target));
+ SceIoStat st={};int r=sceIoGetstat(target,&st);return r>=0?SCE_S_ISDIR(st.st_mode):(uint32_t)r==0x80010002u;
 }
 static int extract_archive(const char*archive,const char*stage){
  Extraction x={};x.input=sceIoOpen(archive,SCE_O_RDONLY,0);x.output=-1;x.scan=true;sceClibSnprintf(x.stage,sizeof(x.stage),"%s",stage);
@@ -260,45 +241,40 @@ static int marker_valid(const char*target){
  int valid=at==sizeof(*proof)&&lp_data_job_valid(proof)&&proof->token==current->token&&!strcmp(proof->owner,current->owner)&&!strcmp(proof->root,current->root)&&!strcmp(proof->sha256,current->sha256);
  sce_paf_free(proof);return valid;
 }
-/* A verified diagnostic stage may atomically replace the previous synthetic
- * folder. Preserve the old folder in this job until successful publication.
- * Never remove or rename a target containing anything other than test files. */
+#include "data_merge.inc"
+static int publish_present(void*,const char*path){SceIoStat s={};int r=sceIoGetstat(path,&s);return r>=0?(SCE_S_ISDIR(s.st_mode)?1:BAD):(uint32_t)r==0x80010002u?0:r;}
+static int publish_owned(void*,const char*path){return marker_valid(path);}
+static int publish_rename(void*,const char*a,const char*b){return sceIoRename(a,b);}
+static int publish_sync(void*){return sceIoSync("ux0:",0);}
 static int publish_data(const char*stage,const char*target){
- char backup[192];lp_data_path(backup,sizeof(backup),current->token,"diagnostic.previous");
- int diagnostic=lp_data_is_diagnostic(current);
- if(exists(target)&&marker_valid(target))return 0;
- if(!marker_valid(stage))return BAD;
- if(stopped())return STOP;
- if(exists(target)){
-  if(!diagnostic||!diagnostic_folder_safe(target)||exists(backup))return EXISTS;
-  int r=sceIoRename(target,backup);if(r<0)return r;
-  r=sceIoSync("ux0:",0);
-  if(r<0){sceIoRename(backup,target);return r;}
- }
- if(exists(target))return EXISTS;
- int r=sceIoRename(stage,target);
- if(r<0){if(diagnostic&&!exists(target)&&exists(backup))sceIoRename(backup,target);return r;}
- return sceIoSync("ux0:",0);
+ char backup[192];lp_data_path(backup,sizeof(backup),current->token,"publish.previous");
+ LpDataPublishIo io={nullptr,publish_present,publish_owned,publish_rename,publish_sync};return lp_data_publish(stage,target,backup,&io);
 }
-static int verify_r2_target(const char *path){
- SceIoStat st={};if(sceIoGetstat(path,&st)<0||!SCE_S_ISREG(st.st_mode)||(uint64_t)st.st_size!=LP_DATA_R2_SIZE)return BAD;
+
+static int verify_download_target(const char *path){
+ SceIoStat st={};if(sceIoGetstat(path,&st)<0||!SCE_S_ISREG(st.st_mode)||(uint64_t)st.st_size!=current->total)return BAD;
  SceUID fd=sceIoOpen(path,SCE_O_RDONLY,0);if(fd<0)return fd;
  unsigned char *buf=(unsigned char*)sce_paf_malloc(65536);if(!buf){sceIoClose(fd);return BAD;}
  mbedtls_sha256_context hash;mbedtls_sha256_init(&hash);int r=mbedtls_sha256_starts(&hash,0);
- uint64_t at=0;while(r>=0&&at<LP_DATA_R2_SIZE){if(stopped()){r=STOP;break;}unsigned n=LP_DATA_R2_SIZE-at>65536?65536:(unsigned)(LP_DATA_R2_SIZE-at);int got=sceIoRead(fd,buf,n);if(got<=0){r=BAD;break;}r=mbedtls_sha256_update(&hash,buf,got);at+=got;}
+ uint64_t at=0;while(r>=0&&at<current->total){if(stopped()){r=STOP;break;}unsigned n=current->total-at>65536?65536:(unsigned)(current->total-at);int got=sceIoRead(fd,buf,n);if(got<=0){r=BAD;break;}r=mbedtls_sha256_update(&hash,buf,got);at+=got;}
  unsigned char digest[32];char hex[65];if(r>=0)r=mbedtls_sha256_finish(&hash,digest);
- if(r>=0){for(unsigned i=0;i<32;i++)sceClibSnprintf(hex+i*2,3,"%02x",digest[i]);if(strcmp(hex,LP_DATA_R2_HASH))r=BAD;}
+ if(r>=0){for(unsigned i=0;i<32;i++)sceClibSnprintf(hex+i*2,3,"%02x",digest[i]);if(strcmp(hex,current->sha256))r=BAD;}
  mbedtls_sha256_free(&hash);sce_paf_free(buf);sceIoClose(fd);return r;
 }
+#include "vpk_file_delivery.inc"
 static int process_job(){
  char archive[192],stage[1024],target[192],marker[256];lp_data_path(archive,sizeof(archive),current->token,"archive.part");lp_data_path(stage,sizeof(stage),current->token,"stage");
- bool fileonly=current->reserved==LP_DATA_R2_RE4;
+ bool opaque=current->reserved==LP_DATA_VPK_FILE||current->reserved==LP_DATA_BETA_ZIP;
+ bool fileonly=current->reserved==LP_DATA_R2_RE4||opaque;
 #ifndef LP_ENABLE_RE4_TEST
- if(fileonly)return BAD;
+ if(current->reserved==LP_DATA_R2_RE4)return BAD;
 #endif
- if(fileonly){
+ if(opaque){
+  sceIoMkdir("ux0:Downloads",0777);sceClibSnprintf(target,sizeof(target),"ux0:Downloads/%s",current->filename);
+  if(current->state==LP_DATA_COMMIT)return recover_vpk_download(archive,target);
+ }else if(fileonly){
   sceClibSnprintf(target,sizeof(target),"ux0:Downloads/%s",LP_DATA_R2_FILE);
-  if(current->state==LP_DATA_COMMIT&&exists(target))return verify_r2_target(target);
+  if(current->state==LP_DATA_COMMIT&&exists(target))return verify_download_target(target);
   if(exists(target))return EXISTS;
   sceIoMkdir("ux0:Downloads",0777);
   }else if(current->state==LP_DATA_COMMIT){
@@ -309,13 +285,14 @@ static int process_job(){
  if(current->root[0]){sceClibSnprintf(target,sizeof(target),"ux0:data/%s",current->root);if(!target_available(target))return EXISTS;}
  for(unsigned retry=0;;retry++){
   if(stopped())return STOP;
-  r=report(LP_DATA_DOWNLOAD,retry?"Reconectando...":(fileonly?"Baixando dados...":"Baixando dados..."),current->total?(float)((double)current->downloaded*(fileonly?98:80)/current->total):0,1);if(r<0)return r;
+  r=report(LP_DATA_DOWNLOAD,retry?"Reconectando...":(fileonly?"Baixando...":"Baixando..."),current->total?(float)((double)current->downloaded*(fileonly?98:80)/current->total):0,1);if(r<0)return r;
   r=download_archive(archive);if(r!=-5)break;
   trace("retry",r);if(retry>=11)return r;
   r=report(LP_DATA_DOWNLOAD,"Aguardando rede...",current->total?(float)((double)current->downloaded*(fileonly?98:80)/current->total):0,1);if(r<0)return r;
   for(unsigned i=0;i<(retry<5?20u*(retry+1):120u);i++){if(stopped())return STOP;sceKernelDelayThread(250000);}
  }
- if(r<0)return r;if(stopped())return STOP;r=report(LP_DATA_VERIFY,fm_native_progress_text("Verificando dados...","Verifying data..."),fileonly?99:81,1);if(r<0)return r;
+ if(r<0)return r;if(stopped())return STOP;r=report(LP_DATA_VERIFY,fm_native_progress_text("Verificando...","Verifying..."),fileonly?99:81,1);if(r<0)return r;
+ if(opaque)return commit_vpk_download(archive,target);
  if(fileonly){
   if(stopped())return STOP;
   if(exists(target))return EXISTS;
@@ -325,10 +302,11 @@ static int process_job(){
   r=sceIoRename(archive,target);if(r<0)return r;return sceIoSync("ux0:",0);
  }
  r=extract_archive(archive,stage);if(r<0)return r;
- r=report(LP_DATA_WAIT,fm_native_progress_text("Pronto: feche a loja para concluir","Ready: close the store to finish"),98,1);if(r<0)return r;
- for(;;){SceUID pid=-1;int present=sceAppMgrGetIdByName(&pid,current->owner);if((uint32_t)present==0x80802012u)break;if(present<0)return present;if(stopped())return STOP;sceKernelDelayThread(250000);}
+ sceClibSnprintf(target,sizeof(target),"ux0:data/%s",current->root);
+ r=merge_target(target,stage);if(r<0)return r;
+ r=report(LP_DATA_WAIT,fm_native_progress_text("Finalizando arquivos...","Finalizing files..."),98,1);if(r<0)return r;
  if(stopped())return STOP;
- sceClibSnprintf(target,sizeof(target),"ux0:data/%s",current->root);if(!target_available(target))return EXISTS;
+ if(!target_available(target))return EXISTS;
  sceClibSnprintf(marker,sizeof(marker),"%s/.liveareaplus-install",stage);SceUID fd=sceIoOpen(marker,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_EXCL,0666);if(fd<0)return fd;
  r=write_all(fd,current,sizeof(*current));int closed=sceIoClose(fd);if(r>=0)r=closed;if(r<0)return r;
  r=sceIoSync("ux0:",0);if(r<0)return r;
@@ -348,7 +326,7 @@ void lp_data_poll(volatile int *running){
    char p[192],cancel[192];lp_data_path(p,sizeof(p),job->token,"pause");lp_data_path(cancel,sizeof(cancel),job->token,"cancel");
    if(exists(p)&&!exists(cancel))continue;
   }
-  if(job->state==LP_DATA_COMMIT&&((!job->root[0]&&job->reserved!=LP_DATA_R2_RE4)||!job->sha256[0]))continue;
+  if(job->state==LP_DATA_COMMIT&&((!job->root[0]&&job->reserved==0)||!job->sha256[0]))continue;
   found=1;break;
  }
  sceIoDclose(dir);if(!found){sce_paf_free(job);return;}
@@ -366,6 +344,7 @@ void lp_data_poll(volatile int *running){
  SceUID meta=sceIoOpen(iconmeta,SCE_O_RDONLY,0);
  if(meta>=0){int n=sceIoRead(meta,titleid,sizeof(titleid));sceIoClose(meta);if(n!=9)titleid[0]=0;}
  if(!lp_data_icon_title_valid(titleid))titleid[0]=0;
+ if(job->reserved==LP_DATA_VPK_FILE||job->reserved==LP_DATA_BETA_ZIP)sceClibSnprintf(titleid,sizeof(titleid),"%s",job->owner);
  if(!titleid[0]&&job->reserved==LP_DATA_R2_RE4)sceClibSnprintf(titleid,sizeof(titleid),"RE4GC0001");
  int notice=lp_native_download_begin(job->token,job->title,titleid,job->owner);trace("notice-icon-hook",fm_native_progress_icon_hook());trace("notice-icon-applied",fm_native_progress_icon_applied());if(notice<0){trace("notice-begin",notice);if(fm_native_progress_busy()){sce_paf_free(job);current=nullptr;return;}}
  trace("start",0);int result=process_job();
@@ -396,11 +375,12 @@ void lp_data_poll(volatile int *running){
  trace("finish",result);
  job->result=result;job->state=result>=0?LP_DATA_DONE:result==STOP?LP_DATA_CANCELLED:LP_DATA_ERROR;
  int saved=lp_data_save(job,"status",1);if(saved<0)result=saved;
- fm_native_progress_update(result>=0?100:0,result>=0?(job->reserved==LP_DATA_R2_RE4?fm_native_progress_text("ZIP salvo em Downloads","ZIP saved in Downloads"):fm_native_progress_text("Dados prontos","Data ready")):fm_native_progress_text("Download interrompido","Download interrupted"));fm_native_progress_finish(result);
+ fm_native_progress_update(result>=0?100:0,result>=0?(job->reserved==LP_DATA_VPK_FILE?fm_native_progress_text("VPK pronto para instalar na loja","VPK ready to install in Store"):(job->reserved==LP_DATA_R2_RE4||job->reserved==LP_DATA_BETA_ZIP)?fm_native_progress_text("ZIP salvo em Downloads","ZIP saved in Downloads"):fm_native_progress_text("Dados prontos","Data ready")):fm_native_progress_text("Download interrompido","Download interrupted"));fm_native_progress_finish(result);
  if(saved>=0&&result>=0&&lp_data_is_diagnostic(job)){
   char backup[1024];lp_data_path(backup,sizeof(backup),job->token,"diagnostic.previous");
   if(diagnostic_folder_safe(backup)){int removed=remove_tree(backup,strlen(backup),0);if(removed<0)trace("diagnostic-cleanup",removed);}
  }
+ if(saved>=0&&result>=0&&job->reserved==0){char target[192],backup[1024];sceClibSnprintf(target,sizeof(target),"ux0:data/%s",job->root);lp_data_path(backup,sizeof(backup),job->token,"publish.previous");if(marker_valid(target)){int removed=remove_tree(backup,strlen(backup),0);if(removed<0)trace("publish-backup-retained",removed);}}
  if(saved>=0){char path[1024];lp_data_path(path,sizeof(path),job->token,"pause");sceIoRemove(path);lp_data_path(path,sizeof(path),job->token,"archive.part");if(result>=0||result==STOP)sceIoRemove(path);else trace("terminal-partial-retained",result);lp_data_path(path,sizeof(path),job->token,"stage");remove_tree(path,strlen(path),0);}
  sce_paf_free(job);current=nullptr;
 }

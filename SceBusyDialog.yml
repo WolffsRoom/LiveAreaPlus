@@ -1,0 +1,45 @@
+# Exact imports used by the native busy dialog and existing PAF allocator.
+version: 2
+firmware: 3.60
+modules:
+  ScePaf:
+    nid: 0xCD679177
+    libraries:
+      ScePafCommon:
+        kernel: false
+        nid: 0x3C1965CD
+        functions:
+          _ZN3paf6common11Utf8ToUtf16EPKcPNS_12basic_stringIwNS_11char_traitsIwEENS_9allocatorIwEEEE: 0x950C3AA0
+      ScePafStdc:
+        kernel: false
+        nid: 0xA7D28DAE
+        functions:
+          sce_paf_free: 0x347AFDD9
+          sce_paf_malloc: 0x0886C1E3
+          sce_paf_memalign: 0xAA9952E0
+        variables:
+          _ZN3paf12basic_stringIwNS_11char_traitsIwEENS_9allocatorIwEEE12empty_stringE: 0xB4A712A7
+      ScePafThread:
+        kernel: false
+        nid: 0x54276D19
+        functions:
+          _ZN3paf6thread6RMutex4LockEv: 0xF9FFA0BE
+          _ZN3paf6thread6RMutex6UnlockEv: 0x95F9C45F
+        variables:
+          _ZN3paf6thread6RMutex17main_thread_mutexE: 0x1B570C72
+      ScePafToplevel:
+        kernel: false
+        nid: 0x4D9A9DD0
+        functions:
+          _ZN3paf6Plugin4FindEPKc: 0x004D98CC
+  SceCommonGuiDialog:
+    nid: 0x4B4AAE97
+    libraries:
+      SceCommonGuiDialog:
+        kernel: false
+        nid: 0x4B4AAE97
+        functions:
+          _ZN3sce15CommonGuiDialog6Dialog4ShowEPN3paf6PluginEPNS2_12basic_stringIwNS2_11char_traitsIwEENS2_9allocatorIwEEEESB_PNS0_5ParamEPFviNS0_9DIALOG_CBEPvESF_: 0x6CE14F66
+          _ZN3sce15CommonGuiDialog6Dialog5CloseEi: 0xBC311DC0
+        variables:
+          _ZN3sce15CommonGuiDialog5Param21s_dialogTextSmallBusyE: 0x2A68B4A4

@@ -26,3 +26,37 @@ cc -std=c99 -g -fsanitize=address,undefined -Itests/power_mock tests/power_lifec
 
 c++ -std=c++11 -g -fsanitize=address,undefined -Itests/progress_mock -Itests/notice_mock -Isrc -Iinclude tests/progress_finish.cpp -o "$tmp/progress"
 "$tmp/progress"
+
+cc -std=c99 -g -fsanitize=address,undefined -Iinclude tests/http_body_test.c src/download/http_body.c -o "$tmp/body"
+"$tmp/body"
+cc -std=c99 -g -fsanitize=address,undefined -Iinclude tests/transfer_url_test.c src/download/transfer_url.c src/download/http.c src/download/profile.c -o "$tmp/provider"
+"$tmp/provider"
+
+cc -std=c99 -g -fsanitize=address,undefined -Isrc/download tests/data_publish_test.c src/download/data_publish.c -o "$tmp/publish"
+"$tmp/publish"
+
+c++ -std=c++17 -g -fsanitize=address,undefined tests/data_merge_test.cpp -o "$tmp/merge"
+"$tmp/merge"
+
+c++ -std=c++11 -g -fsanitize=address,undefined -Itests/busy_mock tests/busy_ui_test.cpp src/install/native_ui.cpp -o "$tmp/busy"
+"$tmp/busy"
+
+cc -std=c99 -g -fsanitize=address,undefined -Isrc/core tests/cards_test.c src/core/livearea_cards.c -o "$tmp/cards"
+"$tmp/cards"
+
+cc -std=c99 -g -fsanitize=address,undefined -DFM_SHARED_DATA_SERVICE -Itests/card_mock -Isrc/core tests/activity_test.c src/core/livearea_cards.c -o "$tmp/activity"
+"$tmp/activity"
+
+cc -std=c99 -g -fsanitize=address,undefined -Iinclude -Itests tests/protocol_touch_test.c src/download/data_job.c -o "$tmp/vpk-protocol"
+"$tmp/vpk-protocol"
+c++ -std=c++17 -g -fsanitize=address,undefined -Iinclude tests/file_delivery_test.cpp -o "$tmp/vpk-file"
+"$tmp/vpk-file"
+
+cc -std=c99 -Iinclude tests/beta_transfer.c -o "$tmp/beta-transfer"
+"$tmp/beta-transfer"
+
+# Shared client-side config compatibility guard; no console files are accessed.
+cc -std=c99 -g -fsanitize=address,undefined -Iinclude -Iclient -c client/vdb_guard.c -o "$tmp/vdb.o"
+cc -std=c99 -g -fsanitize=address,undefined -Iclient -c client/compat/tai_document.c -o "$tmp/tai-document.o"
+c++ -std=c++17 -g -fsanitize=address,undefined -Iinclude -Iclient tests/vdb_guard.cpp "$tmp/vdb.o" "$tmp/tai-document.o" -o "$tmp/vdb"
+"$tmp/vdb"

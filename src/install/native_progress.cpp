@@ -1,3 +1,4 @@
+#include "livearea_activity.h"
 // GPL-3.0-or-later. Native notification ABI corrections documented by
 // Breezyslasher/playstation-shell-companion, vita/plugin/main.cpp:
 // Begin reads0x570 bytes, callback0x4e8, cancel question0x4f0.
@@ -126,6 +127,7 @@ static int begin_notice(uint32_t token,const char *name,const char *titleid,cons
   updated = 0;
   sceClibSnprintf(title, sizeof(title), "%s", name);
   sceClibSnprintf(currentTitleId, sizeof(currentTitleId), "%s", titleid);
+  lp_card_activity(name,fm_native_progress_text("Preparando...","Preparing..."),0,1,use_pt);
   return 0;
 }
 int fm_native_extract_begin(uint32_t token,const char*name){return begin_notice(token,name,"FILEMGR01","FILEMGR01",2);}
@@ -159,6 +161,7 @@ int fm_native_progress_update(float percent, const char *stage) {
   lp_power_checkpoint();
   if (!live)
     return (int)0x80010016;
+  if(cancelled)return (int)0x80010004;
   uint64_t now = sceKernelGetProcessTimeWide();
   if (percent < 0)
     percent = 0;
@@ -175,6 +178,7 @@ int fm_native_progress_update(float percent, const char *stage) {
   if(r>=0)lp_notice_after(p.notificationText,p.notificationSubText);
   if (r < 0)
     fm_install_trace("progress-native-update", r);
+  lp_card_activity(title,stage,percent,1,use_pt);
   updated = now;
   lastPercent = percent;
   return r;
@@ -182,9 +186,18 @@ int fm_native_progress_update(float percent, const char *stage) {
 int fm_native_progress_finish(int result) {
   lp_power_checkpoint();
   if (!live) { lp_power_task_active(0); return 0; }
+  // Event 0 is cancellation by our own native channel. Shell has retired that
+  // progress item: do not finish it again, or poison subsequent jobs for a boot.
+  // Unknown IPC failures retain the existing bounded, fail-closed behavior.
+  if(cancelled&&result<0){
+    fm_install_trace("progress-native-cancel-ack",result);
+    lp_notice_abort();live=false;finishing=false;cancelled=0;currentToken=0;
+    finishAttempts=0;finishRetryAt=0;lp_power_task_active(0);return 0;
+  }
   if (finishing && sceKernelGetProcessTimeWide() < finishRetryAt) return finishError;
   finishing = true;
   finishResult = result;
+  lp_card_activity(title,result>=0?fm_native_progress_text("Concluído","Complete"):fm_native_progress_text("Interrompido","Interrupted"),result>=0?100:0,result>=0?2:3,use_pt);
   SceNotificationUtilProgressFinishParam p = {};
   text(p.notificationText, 63, title);
   text(p.notificationSubText, 63,

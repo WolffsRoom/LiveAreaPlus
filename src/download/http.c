@@ -194,7 +194,7 @@ static int token(const char *s) {
 LpResult lp_http_headers(const char *s, size_t n, LpHttpHeaders *out) {
   char input[LP_HTTP_HEADERS_MAX + 1], *line, *end;
   LpHttpHeaders next;
-  int transfer = 0, encoding = 0, location = 0;
+  int transfer = 0, encoding = 0, location = 0, content_type = 0;
   if (!s || !out || n < 16 || n > LP_HTTP_HEADERS_MAX || memchr(s, 0, n) ||
       memcmp(s + n - 4, "\r\n\r\n", 4))
     return LP_INVALID;
@@ -253,6 +253,10 @@ LpResult lp_http_headers(const char *s, size_t n, LpHttpHeaders *out) {
         return LP_INVALID;
       if (!same(value, "identity"))
         return LP_UNSUPPORTED;
+    } else if (same(key, "Content-Type")) {
+      size_t z = strlen(value);
+      if (content_type++ || z >= sizeof(next.content_type)) return LP_INVALID;
+      memcpy(next.content_type, value, z + 1);
     } else if (same(key, "Location")) {
       size_t z = strlen(value);
       if (location++ || !z || z >= sizeof(next.location))

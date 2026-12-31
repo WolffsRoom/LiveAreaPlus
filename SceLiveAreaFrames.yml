@@ -1,0 +1,12 @@
+version: 2
+firmware: 3.60
+modules:
+  SceLiveAreaUtil:
+    nid: 0x6D180EF6
+    libraries:
+      SceLiveAreaFrames:
+        kernel: false
+        nid: 0x5303CB07
+        functions:
+          sceLiveAreaGetStatus: 0x7FE5B83F
+          sceLiveAreaUpdateFrameForTitleAsync: 0xC1F7A931

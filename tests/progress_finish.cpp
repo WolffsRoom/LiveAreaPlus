@@ -1,3 +1,4 @@
+extern "C" void lp_card_activity(const char*,const char*,float,int,int){}
 #include <cassert>
 #include <cstring>
 #include <cstdio>
@@ -24,14 +25,18 @@ int main(){
  assert(!fm_native_progress_begin(1,"Test","FILEMGR01")&&held&&beginCalls==1);
  assert(!fm_native_progress_finish(0)&&!held&&!fm_native_progress_busy()&&ended==1);
  assert(!fm_native_progress_begin(2,"Cancelled extraction","FILEMGR01")&&held);
+ event(0);assert(fm_native_progress_cancelled());
+ assert(fm_native_progress_update(0,"Cancelled")==(int)0x80010004);
+ assert(!fm_native_progress_finish(-4)&&!held&&!fm_native_progress_busy()&&aborted==1&&finishCalls==1);
+ assert(!fm_native_progress_begin(3,"After native cancel","FILEMGR01")&&held&&beginCalls==3);
  finishRc=(int)0x801063ff;
  assert(fm_native_progress_finish(-4)==finishRc&&held&&finishCalls==2);
  for(int i=0;i<100;++i)assert(fm_native_progress_busy());assert(finishCalls==2);
  clock_us+=1000000;assert(fm_native_progress_busy()&&finishCalls==3);
- clock_us+=1000000;assert(!fm_native_progress_busy()&&finishCalls==4&&!held&&aborted==1);
+ clock_us+=1000000;assert(!fm_native_progress_busy()&&finishCalls==4&&!held&&aborted==2);
  for(int i=0;i<100;++i)assert(!fm_native_progress_busy());assert(finishCalls==4);
  // No new native channel is claimed after an unknown terminal IPC failure.
- assert(fm_native_progress_begin(3,"Next job","FILEMGR01")<0&&beginCalls==2);
+ assert(fm_native_progress_begin(4,"Next job","FILEMGR01")<0&&beginCalls==3);
  assert(!fm_native_progress_finish(0)&&!held&&finishCalls==4);
  puts("PASS real progress adapter: successful finish, bounded/backed-off failed finish, releases keep-awake, no native retry loop or channel takeover");
 }

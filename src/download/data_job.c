@@ -15,7 +15,7 @@ int lp_data_is_diagnostic(const LpDataJob*j){
  &&!strcmp(j->sha256,LP_DIAG_HASH)&&(!j->total||j->total==LP_DIAG_SIZE);
 }
 int lp_data_job_valid(const LpDataJob*j){
- if(!j||j->magic!=LP_DATA_MAGIC||j->version!=1||!j->token||j->state>LP_DATA_CANCELLED||j->reserved>LP_DATA_R2_RE4||j->reserved2>LP_DATA_PAUSED||j->download_index<0||j->download_index>7)return 0;
+ if(!j||j->magic!=LP_DATA_MAGIC||j->version!=1||!j->token||j->state>LP_DATA_CANCELLED||j->reserved>LP_DATA_BETA_ZIP||j->reserved2>LP_DATA_PAUSED||j->download_index<0||j->download_index>7)return 0;
  if(j->owner[9]||j->slug[47]||j->release[23]||j->title[127]||j->url[2047]||j->root[95]||j->sha256[64]||j->filename[127])return 0;
  if(!j->title[0]||!j->slug[0]||strncmp(j->url,"https://",8))return 0;
  if(!lp_data_icon_title_valid(j->owner))return 0;
@@ -25,8 +25,10 @@ int lp_data_job_valid(const LpDataJob*j){
  if(j->reserved==LP_DATA_R2_RE4){
   if(strcmp(j->owner,"WFFS90042")||strcmp(j->slug,"resident-evil-4-livearea-manual")||strcmp(j->url,LP_DATA_R2_URL)||strcmp(j->filename,LP_DATA_R2_FILE)||strcmp(j->sha256,LP_DATA_R2_HASH)||j->root[0]||j->total!=LP_DATA_R2_SIZE)return 0;
  }
+ if(j->reserved==LP_DATA_VPK_FILE&&(!lp_vpk_name_valid(j->filename)||j->root[0]||j->unpacked||j->written))return 0;
+ if(j->reserved==LP_DATA_BETA_ZIP&&(!lp_zip_name_valid(j->filename)||!j->total||!j->sha256[0]||j->root[0]||j->unpacked||j->written))return 0;
  if(j->reserved2&&!lp_data_can_pause(j))return 0;
- if(j->downloaded>j->total||j->written>j->unpacked||j->total>UINT64_C(17179869184)||j->unpacked>UINT64_C(17179869184))return 0;
+ if((j->total&&j->downloaded>j->total)||j->downloaded>UINT64_C(17179869184)||j->written>j->unpacked||j->total>UINT64_C(17179869184)||j->unpacked>UINT64_C(17179869184))return 0;
  if(j->root[0]&&!lp_data_root_valid(j->root))return 0;
  if(same(j->root,LP_DIAG_ROOT)&&!lp_data_is_diagnostic(j))return 0;
  if(j->sha256[0]){if(strlen(j->sha256)!=64)return 0;for(unsigned i=0;i<64;i++)if(!((j->sha256[i]>='0'&&j->sha256[i]<='9')||(j->sha256[i]>='a'&&j->sha256[i]<='f')))return 0;}

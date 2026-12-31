@@ -44,12 +44,13 @@ extern "C" int sceLsdbGetNewEvent(Db*,Event*e){
  assert(!set(e->owner,stored.owner.c_str())&&!set(e->item,stored.item.c_str())&&!set(e->title,stored.title.c_str())&&!set(e->description,stored.stage.c_str())&&!set(e->icon,stored.icon.c_str())&&!set(e->target,stored.target.c_str()));return 0;
 }
 extern "C" int sceLsdbUpdateNewEvents(const Ref*r,uint32_t n,uint32_t mask){
- assert(n==1&&r->control==nullptr&&r->object->row==stored.row);assert(mask==0x40||mask==(0x40|3));const Event&e=*r->object;
+ assert(n==1&&r->control==nullptr&&r->object->row==stored.row);assert(mask==(0x400|0x40)||mask==(0x400|0x40|3));const Event&e=*r->object;
  // Never change native message/action/popup routing while applying metadata.
  assert(e.message==stored.type&&e.action==stored.action&&e.action_high==stored.high&&e.popup==0);
+ if(mask&0x400)stored.popup=e.popup;
  if(mask&1)stored.icon=e.icon.data?e.icon.data:"";stored.mode=e.mode;stored.target=e.target.data?e.target.data:"";++stored.hash;++updates;return 0;
 }
-static void native(const char*title,const char*stage,bool replace=false){if(replace)++stored.row;++stored.hash;stored.title=title;stored.stage=stage;stored.target="NPXS19999";stored.mode=0x20000;stored.icon.clear();}
+static void native(const char*title,const char*stage,bool replace=false){stored.popup=1;if(replace)++stored.row;++stored.hash;stored.title=title;stored.stage=stage;stored.target="NPXS19999";stored.mode=0x20000;stored.icon.clear();}
 static const uint16_t*U(const char16_t*s){return reinterpret_cast<const uint16_t*>(s);}
 int main(){
  std::ifstream f("tests/notice_mock/icon.png",std::ios::binary);std::vector<unsigned char> pngBytes((std::istreambuf_iterator<char>(f)),{});assert(png(pngBytes.data(),pngBytes.size()));
@@ -68,6 +69,21 @@ int main(){
  lp_notice_after(U(u"GitHub Vita"),U(u"Installation complete"));assert(updates==5&&binding.pending);lp_notice_end();assert(binding.ending);
  clock_us+=1000000;lp_notice_poll();assert(updates==6&&!binding.enabled&&stored.target=="GHUB00001"&&allocated.empty());
  unsigned char*bad=pngBytes.data();bad[pngBytes.size()-1]^=1;assert(!png(bad,pngBytes.size()));bad[pngBytes.size()-1]^=1;
- assert(opened==closed&&handles.empty()&&dirs.empty()&&stored.fresh==1&&stored.popup==1);
+ lp_notice_prepare(0x1234,"GHUB00001");lp_notice_before();native("GitHub Vita","Preparing (GHUB00001)",true);lp_notice_after(U(u"GitHub Vita"),U(u"Preparing (GHUB00001)"));
+ lp_notice_before();native("GitHub Vita","Preparing (GHUB00001)");lp_notice_after(U(u"GitHub Vita"),U(u"Extracting"));
+ assert(stored.icon=="ux0:data/LiveAreaPlusService/icons/GHUB00001.png"&&stored.target=="GHUB00001"&&stored.popup==0);
+ lp_notice_before();native("GitHub Vita","Installation complete",true);lp_notice_after(U(u"GitHub Vita"),U(u"Installation complete"));lp_notice_end();
+ assert(stored.icon=="ux0:data/LiveAreaPlusService/icons/GHUB00001.png"&&stored.target=="GHUB00001"&&stored.popup==0&&allocated.empty());
+
+ // Project icon is independent of the download's launch target (Store).
+ files[LP_DATA_ROOT "/00004321/notification.png"]=pngBytes;
+ files["ux0:app/WFFS00042/sce_sys/icon0.png"]=pngBytes;
+ lp_notice_prepare(0x4321,"WFFS00042");lp_notice_before();native("Beta project","Downloading",true);lp_notice_after(U(u"Beta project"),U(u"Downloading"));
+ assert(stored.target=="WFFS00042"&&stored.icon=="ux0:data/LiveAreaPlusService/icons/download-00004321.png");lp_notice_end();
+ // Corrupt project imagery falls back to the installed owner icon.
+ files[LP_DATA_ROOT "/00004322/notification.png"]={1,2,3};
+ lp_notice_prepare(0x4322,"WFFS00042");lp_notice_before();native("Beta fallback","Downloading",true);lp_notice_after(U(u"Beta fallback"),U(u"Downloading"));
+ assert(stored.target=="WFFS00042"&&stored.icon=="ux0:data/LiveAreaPlusService/icons/WFFS00042.png");lp_notice_end();
+ assert(opened==closed&&handles.empty()&&dirs.empty()&&stored.fresh==1&&stored.popup==0);
  puts("PASS real native metadata adapter: PNG cache, first install, update, replaced completion row, app launch ID, unrelated task rejection, lost ownership, missing API, allocator/DB cleanup");
 }

@@ -5,6 +5,7 @@
 #include "service_power.h"
 #include "notification_identity.h"
 #include "native_queue.h"
+#include "liveareaplus/data_job.h"
 #include "core/install_queue.h"
 #include "core/background_zip.h"
 #include <psp2/types.h>
@@ -38,9 +39,9 @@ extern "C" int sceLsdbNewEventDatabaseOpen(Db*);
 extern "C" int sceLsdbNewEventDatabaseClose(Db*);
 extern "C" int sceLsdbGetNewEvent(Db*,Event*);
 extern "C" int sceLsdbUpdateNewEvents(const Ref*,uint32_t,uint32_t);
-struct Binding {uint32_t token;char target[12],icon[192],title[256],stage[256];uint16_t native_title[64],native_stage[64];int64_t row,before;uint32_t before_hash;bool enabled,was_bound,pending,ending;uint64_t pending_since;};
+struct Binding {uint32_t token;char target[12],icon[192],title[256],stage[256],observed_stage[256];uint16_t native_title[64],native_stage[64];int64_t row,before;uint32_t before_hash;bool enabled,was_bound,pending,ending;uint64_t pending_since;};
 Binding binding={};
-const uint32_t mask_icon=1u|2u,mask_execution=0x40u;
+const uint32_t mask_icon=1u|2u,mask_execution=0x40u,mask_popup=0x400u;
 void clear(Str&s){if(s.length&&s.data)sce_paf_free(s.data);s={};}
 int set(Str&s,const char*p){size_t n=p?strlen(p):0;if(n>1024)return -1;if(!n){clear(s);return 0;}char*b=(char*)sce_paf_malloc(n+1);if(!b)return -1;memcpy(b,p,n);b[n]=0;clear(s);s.data=b;s.length=n;return 0;}
 void clear(Event&e){clear(e.owner);clear(e.item);clear(e.icon);for(auto&a:e.args)clear(a);clear(e.title);clear(e.description);clear(e.target);clear(e.argument);clear(e.time);}
@@ -71,12 +72,18 @@ int png(const unsigned char*b,size_t n){
 void cache_icon(){
  char installed[96],source[256],temp[224];sceClibSnprintf(installed,sizeof(installed),"ux0:app/%s/sce_sys/icon0.png",binding.target);
  char folder[192];fm_queue_path(folder,sizeof(folder),binding.token,"package");sceClibSnprintf(source,sizeof(source),"%s/sce_sys/icon0.png",folder);
- if(!regular(source))sceClibSnprintf(source,sizeof(source),"%s",installed);
- unsigned char*b=NULL;size_t n=0;if(read_all(source,&b,&n)<0||!png(b,n)){if(b)sce_paf_free(b);return;}
+ bool custom=false;
+ if(!regular(source)){sceClibSnprintf(source,sizeof(source),LP_DATA_ROOT "/%08x/notification.png",binding.token);custom=regular(source);}
+ if(!custom&&!regular(source))sceClibSnprintf(source,sizeof(source),"%s",installed);
+ unsigned char*b=NULL;size_t n=0;
+ if(read_all(source,&b,&n)<0||!png(b,n)){
+  if(b)sce_paf_free(b);b=NULL;n=0;custom=false;sceClibSnprintf(source,sizeof(source),"%s",installed);
+  if(read_all(source,&b,&n)<0||!png(b,n)){if(b)sce_paf_free(b);return;}
+ }
  const char*root="ux0:data/LiveAreaPlusService/icons";sceIoMkdir(root,0777);
  // One persistent icon per app. A bounded cache never removes another title's
  // history icon; when full, an installed title's own stable path is used.
- sceClibSnprintf(binding.icon,sizeof(binding.icon),"%s/%s.png",root,binding.target);
+ if(custom)sceClibSnprintf(binding.icon,sizeof(binding.icon),"%s/download-%08x.png",root,binding.token);else sceClibSnprintf(binding.icon,sizeof(binding.icon),"%s/%s.png",root,binding.target);
  if(!regular(binding.icon)){unsigned count=0;SceUID dir=sceIoDopen(root);if(dir>=0){SceIoDirent e={};while(sceIoDread(dir,&e)>0)if(SCE_S_ISREG(e.d_stat.st_mode))++count;sceIoDclose(dir);}if(count>=64){const char*fallback=regular(installed)?installed:source;if(strlen(fallback)<sizeof(binding.icon))sceClibSnprintf(binding.icon,sizeof(binding.icon),"%s",fallback);else binding.icon[0]=0;sce_paf_free(b);return;}}
  sceClibSnprintf(temp,sizeof(temp),"%s.%08x.tmp",binding.icon,binding.token);
  SceUID fd=sceIoOpen(temp,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_EXCL,0600);if(fd<0){binding.icon[0]=0;sce_paf_free(b);return;}
@@ -86,20 +93,20 @@ void cache_icon(){
 }
 void apply(Event&e){
  lp_power_checkpoint();
- // Metadata updates must not request a second popup. The flags are excluded
- // from the mask, so the existing native popup/new state remains unchanged.
+ // A metadata refresh must not enqueue the popup for this same row again.
+ // Clear only popup sequencing; leave unread state, message and action intact.
  e.popup=0;
- uint32_t mask=mask_execution;e.mode=0; // ordinary app / LiveArea, not Shell's BG utility
+ uint32_t mask=mask_execution|mask_popup;e.mode=0; // ordinary app / LiveArea, not Shell's BG utility
  if(set(e.target,binding.target)<0||set(e.argument,"")<0)return;
  if(binding.icon[0]&&set(e.icon,binding.icon)>=0){e.icon_data=NULL;e.icon_size=0;mask|=mask_icon;}
  Ref ref={&e,NULL};int r=sceLsdbUpdateNewEvents(&ref,1,mask);fm_install_trace("notice-metadata-update",r);
- if(r>=0||(uint32_t)r==0x80101005u){binding.row=e.row;fm_install_trace("notice-bound-row",(int)e.row);}
+ if(r>=0||(uint32_t)r==0x80101005u){binding.row=e.row;if(e.description.data)sceClibSnprintf(binding.observed_stage,sizeof(binding.observed_stage),"%s",e.description.data);fm_install_trace("notice-bound-row",(int)e.row);}
 }
 }
 void lp_notice_prepare(uint32_t token,const char*target){binding={};binding.token=token;fm_install_trace("notice-extension",LP_NOTICE_REVISION);if(!target||strlen(target)!=9)return;for(unsigned i=0;i<9;++i)if(!((target[i]>='A'&&target[i]<='Z')||(target[i]>='0'&&target[i]<='9')))return;sceClibSnprintf(binding.target,sizeof(binding.target),"%s",target);binding.enabled=true;cache_icon();}
 void lp_notice_before(){
  if(!binding.enabled)return;Read r;binding.before=r.result>=0?r.event.row:0;binding.before_hash=r.result>=0?r.event.hash:0;
- if(binding.row){auto c=candidate(r.event);binding.was_bound=r.result>=0&&(lp_notice_bound(&c,binding.row,binding.title,binding.stage)||(binding.pending&&c.row==binding.row&&c.owner&&c.item&&c.title&&!strcmp(c.owner,"NPXS19999")&&!strcmp(c.item,"g00")&&!strcmp(c.title,binding.title)));if(!binding.was_bound){binding.enabled=false;fm_install_trace("notice-owner-changed",-1);}}
+ if(binding.row){auto c=candidate(r.event);binding.was_bound=r.result>=0&&(lp_notice_bound(&c,binding.row,binding.title,binding.stage)||lp_notice_bound(&c,binding.row,binding.title,binding.observed_stage)||(binding.pending&&c.row==binding.row&&c.owner&&c.item&&c.title&&!strcmp(c.owner,"NPXS19999")&&!strcmp(c.item,"g00")&&!strcmp(c.title,binding.title)));if(!binding.was_bound){binding.enabled=false;fm_install_trace("notice-owner-changed",-1);}}
  binding.pending=false;binding.pending_since=0;
 }
 void lp_notice_after(const uint16_t*title,const uint16_t*stage){
@@ -116,14 +123,20 @@ void lp_notice_after(const uint16_t*title,const uint16_t*stage){
    if(r.result<0){if((uint32_t)r.result!=0x80101005u){fm_install_trace("notice-metadata-read",r.result);return;}}
    else{
     auto c=candidate(r.event);
-    bool same=lp_notice_bound(&c,binding.row,binding.title,binding.stage);
+    // ProgressUpdate can change the live task without persisting its new subtitle.
+    // Retain only the exact previously bound row and its last observed text.
+    bool same=lp_notice_bound(&c,binding.row,binding.title,binding.stage)||lp_notice_bound(&c,binding.row,binding.title,binding.observed_stage);
     bool created=lp_notice_created(&c,binding.before,binding.before_hash,binding.title,binding.stage);
     if(same||created){
      if(!binding.icon[0]||!regular(binding.icon))cache_icon();
      bool correct=r.event.target.data&&!strcmp(r.event.target.data,binding.target)&&r.event.mode==0&&(!binding.icon[0]||(r.event.icon.data&&!strcmp(r.event.icon.data,binding.icon)&&!r.event.icon_size));
      if(created||!correct)apply(r.event);
-     binding.pending=false;binding.pending_since=0;
-     return;
+     if(r.event.description.data)sceClibSnprintf(binding.observed_stage,sizeof(binding.observed_stage),"%s",r.event.description.data);
+     // An old history subtitle can coexist with a newer live progress label.
+     // Keep waiting for delayed native persistence, without losing ownership.
+     if(created||lp_notice_bound(&c,binding.row,binding.title,binding.stage)){
+      binding.pending=false;binding.pending_since=0;return;
+     }
     }
     if(r.event.row!=binding.before&&r.event.title.data&&strcmp(r.event.title.data,binding.title)){
      binding.enabled=false;fm_install_trace("notice-owner-changed",-3);return;
@@ -135,7 +148,7 @@ void lp_notice_after(const uint16_t*title,const uint16_t*stage){
  fm_install_trace("notice-correlation-skipped",-1);
  binding.pending=true;if(!binding.pending_since)binding.pending_since=sceKernelGetProcessTimeWide();
 }
-void lp_notice_validate(){if(binding.enabled&&binding.row){Read r(binding.row);auto c=candidate(r.event);if(r.result<0||!lp_notice_bound(&c,binding.row,binding.title,binding.stage)){binding.enabled=false;fm_install_trace("notice-owner-changed",-2);}}}
+void lp_notice_validate(){if(binding.enabled&&binding.row){Read r(binding.row);auto c=candidate(r.event);if(r.result<0||!(lp_notice_bound(&c,binding.row,binding.title,binding.stage)||lp_notice_bound(&c,binding.row,binding.title,binding.observed_stage))){binding.enabled=false;fm_install_trace("notice-owner-changed",-2);}}}
 void lp_notice_abort(){binding={};}
 void lp_notice_end(){if(binding.enabled&&binding.pending)binding.ending=true;else binding={};}
 void lp_notice_poll(){

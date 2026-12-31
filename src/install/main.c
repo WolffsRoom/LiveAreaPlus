@@ -1,3 +1,4 @@
+#include "livearea_activity.h"
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/modulemgr.h>
 #include <psp2/kernel/threadmgr.h>
@@ -235,6 +236,7 @@ static int promote_thread(SceSize args, void *argp)
     if (sceIoGetstat(FM_BG_READY, &stat) < 0)
       write_file(FM_BG_READY, FM_BG_READY_TAG, sizeof(FM_BG_READY_TAG) - 1);
 #ifdef FM_SHARED_DATA_SERVICE
+    lp_card_tick();
     lp_data_ready_tick();
     lp_extract_ready_tick();
     lp_notice_ready_tick();

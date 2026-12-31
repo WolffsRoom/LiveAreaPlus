@@ -1,7 +1,7 @@
 #ifndef LP_NATIVE_NOTIFICATION_H
 #define LP_NATIVE_NOTIFICATION_H
 #include <stdint.h>
-#define LP_NOTICE_REVISION 3
+#define LP_NOTICE_REVISION 4
 #ifdef __cplusplus
 extern "C" {
 #endif

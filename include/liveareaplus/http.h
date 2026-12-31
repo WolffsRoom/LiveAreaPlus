@@ -15,6 +15,7 @@ typedef struct {
   uint64_t length, range_start, range_end, range_total;
   int has_length, has_range, chunked;
   char location[LP_HTTP_URL_CAP];
+  char content_type[128];
 } LpHttpHeaders;
 LpResult lp_https_endpoint(const char *, size_t, LpHttpsEndpoint *);
 LpResult lp_https_redirect(const char *, const char *, char *, size_t);

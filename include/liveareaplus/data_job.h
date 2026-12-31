@@ -2,6 +2,7 @@
 #define LP_DATA_JOB_H
 #include <stdint.h>
 #include <stddef.h>
+#include "vpk_download.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -11,6 +12,8 @@ extern "C" {
 #define LP_DATA_MAGIC 0x3144504cu
 #define LP_DATA_R2_READY "ux0:data/WolffsStoreService/r2.ready"
 #define LP_DATA_R2_TAG "LPDataR2File6"
+#define LP_DATA_TRANSPORT_READY "ux0:data/LiveAreaPlusService/data-transport.ready"
+#define LP_DATA_TRANSPORT_TAG "LiveAreaDataTransport1"
 #define LP_DATA_R2_RE4 1u
 #define LP_DATA_PAUSED 1u
 #define LP_DATA_PAUSE_RESULT (-10001)
